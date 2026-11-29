@@ -315,7 +315,7 @@ class _IncidentsScreenState extends State<IncidentsScreen> {
                   ),
                   const SizedBox(height: 16),
                   const Text(
-                    'Campus Sentinel Clear',
+                    'Safety Status Clear',
                     style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800),
                   ),
                   const SizedBox(height: 6),

@@ -1,4 +1,5 @@
 import asyncio
+import contextvars
 import hashlib
 import io
 import json
@@ -9,7 +10,9 @@ import secrets
 import socket
 import struct
 import subprocess
+import threading
 import time
+import traceback
 import wave
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -105,7 +108,15 @@ class TranscriptionResult:
     def __bool__(self) -> bool:
         return bool(self.transcript)
 
+SERVER_PORT = int(os.environ.get("SECURELINK_PORT", "8080"))
+PREVIEW_PORT_CFG = int(os.environ.get("SECURELINK_PREVIEW_PORT", "8081"))
+UDP_DISCOVERY_PORT = int(os.environ.get("SECURELINK_UDP_PORT", "8888"))
+
 app = FastAPI(title="SecureLink AI Inference Server")
+
+udp_discovery_transport: Optional[asyncio.BaseTransport] = None
+uvicorn_server: Optional[uvicorn.Server] = None
+_background_tasks: List[asyncio.Task] = []
 
 # Ensure required storage directories exist
 RECORDINGS_DIR = os.path.join(BASE_DIR, "recordings")
@@ -143,35 +154,81 @@ async def startup_route_logging():
 # =========================================================================
 # 1. FASTER-WHISPER SPEECH-TO-TEXT SETUP
 # =========================================================================
-print("\n[SYS] Initializing Faster-Whisper ASR Engine...")
-try:
-    from faster_whisper import WhisperModel  # type: ignore
-    # Auto-detect CUDA GPU, otherwise use multi-threaded CPU INT8
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    compute_type = "int8" if device == "cpu" else "float16"
-    model_size = "large-v3-turbo" if device == "cuda" else "medium"
-    
-    print(f"[SYS] Loading Faster-Whisper ({model_size}) on {device.upper()} ({compute_type})...")
-    whisper_model = WhisperModel(model_size, device=device, compute_type=compute_type)
-    has_whisper = True
-    print(f"[SYS] Faster-Whisper ({model_size}) loaded successfully on {device.upper()}!")
-except Exception as e:
-    print(f"[WARN] Failed to load Faster-Whisper: {e}")
-    print("[WARN] Running with fallback transcription stub.")
+def _parse_env_bool(name: str, default: bool = False) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _resolve_whisper_config(
+    device: str,
+    model_env: str = "",
+    compute_env: str = "",
+) -> tuple[str, str]:
+    model_override = (model_env or "").strip()
+    compute_override = (compute_env or "").strip()
+    if device == "cuda":
+        resolved_model = model_override or "large-v3"
+        if compute_override:
+            resolved_compute = compute_override
+        elif resolved_model.lower() in ("large-v3", "large-v2", "large"):
+            resolved_compute = "int8_float16"
+        else:
+            resolved_compute = "float16"
+    else:
+        resolved_model = model_override or "medium"
+        resolved_compute = compute_override or "int8"
+    return resolved_model, resolved_compute
+
+
+WHISPER_DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+WHISPER_MODEL_NAME, WHISPER_COMPUTE_TYPE = _resolve_whisper_config(
+    WHISPER_DEVICE,
+    os.environ.get("WHISPER_MODEL", ""),
+    os.environ.get("WHISPER_COMPUTE_TYPE", ""),
+)
+SKIP_STARTUP_MODELS = _parse_env_bool("SECURELINK_SKIP_STARTUP_MODELS", default=False)
+SAVE_AB_SAMPLES = _parse_env_bool("SAVE_AB_SAMPLES", default=False)
+AB_SAMPLES_DIR = os.path.join(BASE_DIR, "ab_samples")
+_ab_sample_lock = threading.Lock()
+
+if SKIP_STARTUP_MODELS:
+    print("\n[SYS] SECURELINK_SKIP_STARTUP_MODELS=true -> Skipping startup Whisper load.")
     has_whisper = False
     whisper_model = None
+else:
+    print("\n[SYS] Initializing Faster-Whisper ASR Engine...")
+    try:
+        from faster_whisper import WhisperModel  # type: ignore
+        device = WHISPER_DEVICE
+        model_size = WHISPER_MODEL_NAME
+        compute_type = WHISPER_COMPUTE_TYPE
+
+        print(f"[SYS] Loading Faster-Whisper ({model_size}) on {device.upper()} ({compute_type})...")
+        whisper_model = WhisperModel(model_size, device=device, compute_type=compute_type)
+        has_whisper = True
+        print(f"[SYS] Faster-Whisper ({model_size}) loaded successfully on {device.upper()}!")
+    except Exception as e:
+        print(f"[WARN] Failed to load Faster-Whisper: {e}")
+        print("[WARN] Running with fallback transcription stub.")
+        has_whisper = False
+        whisper_model = None
+
+if SAVE_AB_SAMPLES and not SKIP_STARTUP_MODELS:
+    print(f"[SYS] SAVE_AB_SAMPLES=true -> Raw ESP32_DIRECT/USB utterances will be saved to {AB_SAMPLES_DIR}")
 
 # =========================================================================
-# 1.1 ANTI-HALLUCINATION CONFIGURATION
+# 1.1 TAGALOG / TAGLISH DECODING & ANTI-HALLUCINATION CONFIGURATION
 # =========================================================================
-# Whisper treats initial_prompt as fake preceding conversation history.
-# Paragraph prompts trigger endless repetition loops ("magandang magandang...").
-# Keeping it empty or tiny ("Hello.") completely starves Whisper of hallucination seeds.
-INITIAL_TAGALOG_PROMPT = ""
+# Disabled to prevent prompt phrase bleed into unclear utterances
+INITIAL_TAGALOG_PROMPT = None
 
-# Hotwords: strictly true safety threats & physical violence terms (15-20 words max).
-# Never include conversational slang like 'taray' or 'ganda' which Whisper hallucinates from fan noise.
-TAGALOG_HOTWORDS = None
+# Concise hotwords: common Filipino conversational words and key safety/bullying terms
+TAGALOG_HOTWORDS = (
+    "ayun medyo maayos naman talaga pare pre tol kuya ate "
+    "tulong huwag tigil bobo tanga gago ulol suntok sapak bugbog patayin saksakin"
+)
 
 # Content words from common prompt-echo regurgitations to discard immediately
 PROMPT_ECHO_WORDS = {
@@ -182,18 +239,25 @@ PROMPT_ECHO_WORDS = {
 # =========================================================================
 # 2. SERVER-SIDE ACOUSTIC DENOISING SETUP (MICROSOFT NSNet2 + NOISEREDUCE)
 # =========================================================================
-print("\n[SYS] Initializing Server-side Acoustic Denoising (Microsoft NSNet2)...")
+ENABLE_NSNET2 = _parse_env_bool("ENABLE_NSNET2", default=False)
 has_nsnet2 = False
 nsnet2_denoiser = None
 
-try:
-    from nsnet2 import NSNet2Denoiser
-    nsnet2_denoiser = NSNet2Denoiser()
-    has_nsnet2 = True
-    print("[SYS] Microsoft NSNet2 Neural Noise Suppression loaded! Fan/AC isolation ACTIVE.")
-except Exception as e:
-    print(f"[WARN] Failed to initialize NSNet2 ({e}).")
+if SKIP_STARTUP_MODELS:
     has_nsnet2 = False
+    nsnet2_denoiser = None
+elif ENABLE_NSNET2:
+    print("\n[SYS] Initializing Server-side Acoustic Denoising (Microsoft NSNet2)...")
+    try:
+        from nsnet2 import NSNet2Denoiser
+        nsnet2_denoiser = NSNet2Denoiser()
+        has_nsnet2 = True
+        print("[SYS] Microsoft NSNet2 Neural Noise Suppression loaded! Fan/AC isolation ACTIVE.")
+    except Exception as e:
+        print(f"[WARN] Failed to initialize NSNet2 ({e}).")
+        has_nsnet2 = False
+else:
+    print("\n[SYS] Microsoft NSNet2 disabled by default (ENABLE_NSNET2=false). Using zero-latency pre-Whisper DSP.")
 
 # Adjustable noise reduction strength (0.0 = transparent/off, 1.0 = maximum suppression)
 # 0.50 is the balanced sweet spot: fan noise is eliminated while trailing syllables decay smoothly
@@ -208,35 +272,43 @@ except Exception:
 # =========================================================================
 # 3. TAGALOG BERT THREAT CLASSIFIER SETUP
 # =========================================================================
-print("\n[SYS] Loading fine-tuned TagalogBERT into memory...")
 MODEL_PATH = os.path.join(BASE_DIR, "securelink_final_model")
 if not os.path.exists(MODEL_PATH):
     alt_path = os.path.join(BASE_DIR, "securelink_tagalogbert")
     if os.path.exists(alt_path):
         MODEL_PATH = alt_path
 
-try:
-    if os.path.isdir(MODEL_PATH):
-        tokenizer = AutoTokenizer.from_pretrained(MODEL_PATH, local_files_only=True)
-        bert_model = AutoModelForSequenceClassification.from_pretrained(MODEL_PATH, local_files_only=True)
-    else:
-        tokenizer = AutoTokenizer.from_pretrained(MODEL_PATH)
-        bert_model = AutoModelForSequenceClassification.from_pretrained(MODEL_PATH)
-    if torch.cuda.is_available():
-        bert_model = bert_model.to("cuda")
-        print("[SYS] TagalogBERT loaded successfully on CUDA!")
-    else:
-        print("[SYS] TagalogBERT loaded successfully on CPU.")
-    bert_model.eval()
-except Exception as e:
-    print(f"[ERR] Failed to load fine-tuned model from {MODEL_PATH}: {e}")
+if SKIP_STARTUP_MODELS:
+    print("\n[SYS] SECURELINK_SKIP_STARTUP_MODELS=true -> Skipping startup TagalogBERT load.")
     tokenizer = None
     bert_model = None
+else:
+    print("\n[SYS] Loading fine-tuned TagalogBERT into memory...")
+    try:
+        if os.path.isdir(MODEL_PATH):
+            tokenizer = AutoTokenizer.from_pretrained(MODEL_PATH, local_files_only=True)
+            bert_model = AutoModelForSequenceClassification.from_pretrained(MODEL_PATH, local_files_only=True)
+        else:
+            tokenizer = AutoTokenizer.from_pretrained(MODEL_PATH)
+            bert_model = AutoModelForSequenceClassification.from_pretrained(MODEL_PATH)
+        if torch.cuda.is_available():
+            bert_model = bert_model.to("cuda")
+            print("[SYS] TagalogBERT loaded successfully on CUDA!")
+        else:
+            print("[SYS] TagalogBERT loaded successfully on CPU.")
+        bert_model.eval()
+    except Exception as e:
+        print(f"[ERR] Failed to load fine-tuned model from {MODEL_PATH}: {e}")
+        tokenizer = None
+        bert_model = None
 
 # =========================================================================
 # 4. CONTEXT ENGINE (NLP CLASSIFICATION + INTENT & SEVERITY ASSESSMENT V3)
 # =========================================================================
 from context_engine import (
+    ASR_SLIP_ALL_STEMS,
+    ASR_SLIP_BENIGN_EXCLUSIONS,
+    _bounded_levenshtein_1,
     ContextEngine,
     ThreatIntent,
     ThreatType,
@@ -720,6 +792,18 @@ async def health_check():
     }
 
 
+@app.post("/api/system/shutdown")
+async def request_clean_shutdown(request: Request):
+    """Token-gated localhost shutdown hook used by the desktop supervisor."""
+    expected_token = os.environ.get("SECURELINK_SHUTDOWN_TOKEN", "")
+    provided_token = request.headers.get("x-shutdown-token", "")
+    if not expected_token or not secrets.compare_digest(provided_token, expected_token):
+        raise HTTPException(status_code=403, detail="Shutdown endpoint disabled or unauthorized")
+    if uvicorn_server is not None:
+        uvicorn_server.should_exit = True
+    return {"status": "shutting_down"}
+
+
 @app.get("/api/review/audio/{incident_id}")
 async def get_authorized_review_audio(
     incident_id: str,
@@ -995,9 +1079,10 @@ async def get_filter_mode():
 async def get_denoise_settings():
     return {
         "status": "success",
+        "enable_nsnet2": ENABLE_NSNET2,
         "strength": DENOISE_STRENGTH,
         "mingain_db": -18.0,
-        "engine": "Microsoft NSNet2" if has_nsnet2 else "NoiseReduce",
+        "engine": "Microsoft NSNet2" if (ENABLE_NSNET2 and has_nsnet2) else "DSP-Only (DC + HPF + RMS Norm)",
         "description": "0.0 (off) to 1.0 (max). 0.60 protects vowels, nasal consonants ('ng','n','m') and pauses."
     }
 
@@ -1568,6 +1653,26 @@ def get_primary_ip():
         pass
     return '127.0.0.1'
 
+def get_local_ip_for_peer(peer_ip: Optional[str]) -> str:
+    """Resolve the outbound local IPv4 address facing a specific UDP peer IP."""
+    if peer_ip:
+        s = None
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect((peer_ip, 80))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith('127.') and ip != '0.0.0.0':
+                return ip
+        except Exception:
+            pass
+        finally:
+            if s is not None:
+                try:
+                    s.close()
+                except Exception:
+                    pass
+    return get_primary_ip()
+
 class DiscoveryProtocol(asyncio.DatagramProtocol):
     def connection_made(self, transport):
         self.transport = transport
@@ -1576,7 +1681,8 @@ class DiscoveryProtocol(asyncio.DatagramProtocol):
     def datagram_received(self, data, addr):
         message = data.decode('utf-8', errors='ignore')
         if "SECURELINK" in message:
-            true_ip = get_primary_ip()
+            peer_ip = addr[0] if isinstance(addr, (tuple, list)) and len(addr) > 0 else None
+            true_ip = get_local_ip_for_peer(peer_ip)
             print(f"\n[UDP] Discovery broadcast from {addr} ('{message.strip()}'). Replying with server IP: {true_ip}...")
             # 1. Plaintext format for ESP32 Smart Pins (Priority 1: Central System)
             self.transport.sendto(f"ACK:{true_ip}".encode('utf-8'), addr)
@@ -2412,13 +2518,48 @@ async def periodic_recordings_cleanup():
         # Run cleanup every 12 hours
         await asyncio.sleep(43200)
 
+def _is_parent_process_alive(parent_pid: int) -> bool:
+    if parent_pid <= 0:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        SYNCHRONIZE = 0x00100000
+        handle = kernel32.OpenProcess(SYNCHRONIZE, False, parent_pid)
+        if not handle:
+            return False
+        try:
+            # WAIT_TIMEOUT (0x102) => process still running
+            return kernel32.WaitForSingleObject(handle, 0) == 0x00000102
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(parent_pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+async def _watch_parent_process(parent_pid: int):
+    try:
+        while True:
+            await asyncio.sleep(0.5)
+            if not _is_parent_process_alive(parent_pid):
+                print(f"[SYS] Supervisor parent PID {parent_pid} exited. Triggering clean shutdown...")
+                if uvicorn_server is not None:
+                    uvicorn_server.should_exit = True
+                break
+    except asyncio.CancelledError:
+        pass
+
+
 @app.on_event("startup")
 async def startup_event():
     # Capture FastAPI running event loop for thread-safe cross-thread scheduling
-    global fastapi_event_loop
+    global fastapi_event_loop, udp_discovery_transport
     fastapi_event_loop = asyncio.get_running_loop()
     print(f"[SYS] Captured FastAPI main event loop: {fastapi_event_loop}")
-    await ordinary_speech_preview.start()
+    await ordinary_speech_preview.start(port=PREVIEW_PORT_CFG)
 
     # Initialize previously paired devices and persisted incidents
     init_registered_devices_from_credentials()
@@ -2426,61 +2567,188 @@ async def startup_event():
 
     loop = fastapi_event_loop
     try:
-        await loop.create_datagram_endpoint(
+        udp_discovery_transport, _ = await loop.create_datagram_endpoint(
             lambda: DiscoveryProtocol(),
-            local_addr=('0.0.0.0', 8888)
+            local_addr=('0.0.0.0', UDP_DISCOVERY_PORT)
         )
-        print("[UDP] Auto-discovery service listening on port 8888...")
+        print(f"[UDP] Auto-discovery service listening on port {UDP_DISCOVERY_PORT}...")
     except Exception as udp_err:
-        print(f"[WARN] UDP port 8888 busy or unavailable ({udp_err}). Continuing without UDP discovery...")
+        print(f"[WARN] UDP port {UDP_DISCOVERY_PORT} busy or unavailable ({udp_err}). Continuing without UDP discovery...")
     
-    # Launch background watchdog that monitors socket health and forces ghost pins OFFLINE
-    asyncio.create_task(pin_liveness_watchdog())
-    
-    # Launch background recording retention cleaner (30-day default)
-    asyncio.create_task(periodic_recordings_cleanup())
+    # Launch background watchdog and cleanup tasks
+    _background_tasks.clear()
+    _background_tasks.append(asyncio.create_task(pin_liveness_watchdog()))
+    _background_tasks.append(asyncio.create_task(periodic_recordings_cleanup()))
+
+    parent_pid_str = os.environ.get("SECURELINK_PARENT_PID", "").strip()
+    if parent_pid_str.isdigit() and int(parent_pid_str) > 0:
+        _background_tasks.append(asyncio.create_task(_watch_parent_process(int(parent_pid_str))))
 
     # Launch USB Serial Device Manager for physical XIAO ESP32-S3 Sense
     print("[USB] Auto-starting SecureLink USB Serial Device Manager...")
     usb_mgr.start()
 
-    print("[SYS] WebSocket Server active on port 8080 (UI: /ui | Pins: / | Mobile: /mobile)")
+    print(f"[SYS] WebSocket Server active on port {SERVER_PORT} (UI: /ui | Pins: / | Mobile: /mobile)")
     print("[SYS] USB-Only Direct Pin Connection active!\n")
 
 @app.on_event("shutdown")
 async def shutdown_event():
-    print("\n[SYS] Server shutting down. Cleaning up USB Serial...")
-    usb_mgr.stop()
-    await ordinary_speech_preview.stop()
+    global udp_discovery_transport
+    print("\n[SYS] Server shutting down. Closing sockets, USB Serial, and background tasks...")
+    for task in list(_background_tasks):
+        if not task.done():
+            task.cancel()
+    if _background_tasks:
+        await asyncio.gather(*_background_tasks, return_exceptions=True)
+    _background_tasks.clear()
+
+    if udp_discovery_transport is not None:
+        try:
+            udp_discovery_transport.close()
+        except Exception:
+            pass
+        udp_discovery_transport = None
+
+    for client_ws in list(ui_clients) + list(active_pins.keys()) + list(active_mobile_clients.keys()):
+        try:
+            await asyncio.wait_for(client_ws.close(code=1001), timeout=0.5)
+        except Exception:
+            pass
+
+    try:
+        usb_mgr.stop()
+    except Exception:
+        pass
+    try:
+        await ordinary_speech_preview.stop()
+    except Exception:
+        pass
+    try:
+        await tunnel_mgr.stop()
+    except Exception:
+        pass
     if usb_audio_diagnostics.enabled:
-        await asyncio.to_thread(usb_audio_diagnostics.close)
+        try:
+            await asyncio.to_thread(usb_audio_diagnostics.close)
+        except Exception:
+            pass
+    try:
+        incident_store.close()
+    except Exception:
+        pass
 
 # =========================================================================
-# 7. AUDIO PROCESSING PIPELINE (DENOISING + WHISPER STT)
+# 7. AUDIO PROCESSING PIPELINE (ZERO-LATENCY DSP + OPTIONAL NSNet2 + WHISPER STT)
 # =========================================================================
+MIN_ASR_DURATION_SEC = 0.45
+MIN_ASR_PCM_BYTES = int(MIN_ASR_DURATION_SEC * 16000 * 2)  # 14400 bytes (450ms)
+PRE_WHISPER_HPF_HZ = 85.0  # 80-100 Hz HPF for collar/clothing rumble & breath pops
+_PRE_WHISPER_HPF_SOS = signal.butter(
+    2, PRE_WHISPER_HPF_HZ / (16000.0 / 2.0), btype="high", output="sos"
+)
+TARGET_RMS_DBFS = -16.0
+TARGET_RMS_LINEAR = float(10.0 ** (TARGET_RMS_DBFS / 20.0))  # ~0.1585
+DSP_MIN_NORM_PEAK = 0.01
+DSP_MIN_NORM_RMS = 0.003
+DSP_MAX_UPWARD_GAIN = 12.0
+DSP_SOFT_LIMIT_KNEE = 0.85
+
+
+def _apply_dc_and_hpf(audio_float: np.ndarray) -> np.ndarray:
+    """Removes DC offset and applies an 85 Hz 2nd-order Butterworth high-pass filter."""
+    if audio_float.size == 0:
+        return audio_float.astype(np.float32)
+    centered = audio_float.astype(np.float32) - np.float32(np.mean(audio_float))
+    try:
+        return signal.sosfilt(_PRE_WHISPER_HPF_SOS, centered).astype(np.float32)
+    except Exception:
+        return centered.astype(np.float32)
+
+
+def _normalize_rms_with_limiter(audio_float: np.ndarray) -> tuple[np.ndarray, float]:
+    """Normalizes active speech RMS toward -16 dBFS with soft-knee peak limiting."""
+    if audio_float.size == 0:
+        return audio_float.astype(np.float32), 1.0
+
+    peak = float(np.max(np.abs(audio_float)))
+    rms = float(np.sqrt(np.mean(audio_float**2)))
+    gain_scale = 1.0
+
+    # Avoid boosting quiet room/fan noise floor when genuine acoustic energy is absent
+    if peak >= DSP_MIN_NORM_PEAK and rms >= DSP_MIN_NORM_RMS:
+        gain_scale = float(np.clip(TARGET_RMS_LINEAR / (rms + 1e-8), 0.1, DSP_MAX_UPWARD_GAIN))
+        scaled = audio_float.astype(np.float32) * np.float32(gain_scale)
+    else:
+        scaled = audio_float.astype(np.float32)
+
+    abs_scaled = np.abs(scaled)
+    if np.any(abs_scaled > DSP_SOFT_LIMIT_KNEE):
+        headroom = max(LIMIT_LEVEL - DSP_SOFT_LIMIT_KNEE, 1e-4)
+        over_mask = abs_scaled > DSP_SOFT_LIMIT_KNEE
+        limited = scaled.copy()
+        excess = abs_scaled[over_mask] - DSP_SOFT_LIMIT_KNEE
+        compressed = DSP_SOFT_LIMIT_KNEE + headroom * np.tanh(excess / headroom)
+        limited[over_mask] = np.sign(scaled[over_mask]) * compressed
+    else:
+        limited = scaled
+
+    limited = np.clip(limited, -LIMIT_LEVEL, LIMIT_LEVEL).astype(np.float32)
+    return limited, gain_scale
+
+
+_CURRENT_AUDIO_SOURCE: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "securelink_audio_source", default="UNKNOWN"
+)
+
+
+def _format_audio_source(source: Optional[str]) -> str:
+    raw = (source or "").strip()
+    upper = raw.upper()
+    if upper == "USB":
+        return "USB"
+    if upper in ("ESP32_DIRECT", "WIFI", "WI-FI"):
+        return "Wi-Fi"
+    if upper == "MOBILE_BLE_RELAY":
+        return "BLE-Relay"
+    return raw or "UNKNOWN"
+
+
 def process_audio_buffer(
-    pcm_bytes: bytes, *, capture: AudioCapture | None = None
+    pcm_bytes: bytes,
+    *,
+    capture: AudioCapture | None = None,
+    source: Optional[str] = None,
 ) -> tuple[TranscriptionResult, bytes]:
-    """Applies 85Hz HPF, MS-NSNet2 noise suppression, gentle quiet-speech post-gain, and Faster-Whisper ASR with segment validation."""
+    """Applies DC removal, 85Hz HPF, optional NSNet2 denoising, -16 dBFS RMS normalization + limiter, and Faster-Whisper ASR."""
     if len(pcm_bytes) < 3200:  # Less than 100ms
         return TranscriptionResult(
             status=TranscriptionStatus.NO_SPEECH,
             reason="Buffer shorter than 100ms"
         ), pcm_bytes
-    
+
+    if len(pcm_bytes) < MIN_ASR_PCM_BYTES:  # Drop ultra-short clips under 0.45s before Whisper
+        if capture is not None:
+            capture.unavailable_reason = "utterance below 0.45s minimum"
+        return TranscriptionResult(
+            status=TranscriptionStatus.NO_SPEECH,
+            reason=f"Ultra-short clip shorter than {MIN_ASR_DURATION_SEC:.2f}s ({len(pcm_bytes) / 32000.0:.2f}s); dropped before Whisper"
+        ), pcm_bytes
+
+    duration_s = len(pcm_bytes) / 32000.0
+    source_label = _format_audio_source(
+        source if source is not None else _CURRENT_AUDIO_SOURCE.get()
+    )
+
     # 1. Convert raw 16kHz 16-bit Mono PCM bytes to float32 NumPy array [-1.0, 1.0]
     audio_int16 = np.frombuffer(pcm_bytes, dtype=np.int16)
     audio_float = audio_int16.astype(np.float32) / 32768.0
 
     raw_peak = float(np.max(np.abs(audio_float)))
     raw_rms = float(np.sqrt(np.mean(audio_float**2)))
+    dc_offset = float(np.mean(audio_float))
 
-    # 2. Strip infrasonic fan blade chop & motor rumble (< 85Hz) while preserving vocal formants (90Hz-3400Hz)
-    try:
-        sos_hp = signal.butter(2, 85 / (16000 / 2), btype='high', output='sos')
-        audio_float = signal.sosfilt(sos_hp, audio_float).astype(np.float32)
-    except Exception:
-        pass
+    # 2. DC offset removal + 85Hz high-pass filter (collar/clothing rumble & breath pops)
+    audio_float = _apply_dc_and_hpf(audio_float)
 
     hpf_rms = float(np.sqrt(np.mean(audio_float**2)))
     hpf_peak = float(np.max(np.abs(audio_float)))
@@ -2489,15 +2757,24 @@ def process_audio_buffer(
     if hpf_peak < 0.003:
         if capture is not None:
             capture.unavailable_reason = "electrical silence gate before denoising"
+        print(
+            f"[AUDIO-HEALTH] source={source_label} duration_s={duration_s:.2f} "
+            f"raw_rms={raw_rms:.4f} raw_peak={raw_peak:.4f} post_dsp_rms=0.0000"
+        )
         return TranscriptionResult(
             status=TranscriptionStatus.NO_SPEECH,
             reason=f"Electrical silence below threshold (Peak={hpf_peak:.4f} < 0.003)",
-            audio_quality={"raw_peak": round(raw_peak, 4), "raw_rms": round(raw_rms, 4), "hpf_peak": round(hpf_peak, 4), "hpf_rms": round(hpf_rms, 4)}
+            audio_quality={
+                "raw_peak": round(raw_peak, 4),
+                "raw_rms": round(raw_rms, 4),
+                "hpf_peak": round(hpf_peak, 4),
+                "hpf_rms": round(hpf_rms, 4),
+                "dc_offset": round(dc_offset, 5),
+            }
         ), pcm_bytes
 
-    # 3. Server-side Denoising FIRST (Microsoft NSNet2 Neural Speech Isolation)
-    # Neural suppression runs on natural SNR before applying any digital gain
-    if has_nsnet2 and nsnet2_denoiser is not None:
+    # 3. Optional Server-side Denoising (disabled by default via ENABLE_NSNET2=false for A/B testing)
+    if ENABLE_NSNET2 and has_nsnet2 and nsnet2_denoiser is not None:
         try:
             audio_float = nsnet2_denoiser.enhance(audio_float, fs=16000, strength=DENOISE_STRENGTH)
         except Exception as e:
@@ -2513,7 +2790,7 @@ def process_audio_buffer(
                     )
                 except Exception:
                     pass
-    elif has_noisereduce:
+    elif ENABLE_NSNET2 and has_noisereduce:
         try:
             audio_float = nr.reduce_noise(
                 y=audio_float,
@@ -2531,16 +2808,12 @@ def process_audio_buffer(
     denoised_peak = float(np.max(np.abs(audio_float)))
     denoised_rms = float(np.sqrt(np.mean(audio_float**2)))
 
-    # 4. Gentle Post-Denoising Normalization (Preserves quiet genuine speech, avoids boosting noise)
-    # Only scale when genuine acoustic energy is present (> 0.01) but soft (< 0.35)
-    # Never boost when denoised peak is negligible (< 0.01) to avoid amplifying residual fan floor
-    if 0.01 < denoised_peak < 0.35:
-        gain_scale = min(0.45 / (denoised_peak + 1e-6), 3.0)
-        audio_float = audio_float * gain_scale
-        if capture is not None:
-            capture.gain = gain_scale
-
-    audio_float = np.clip(audio_float, -LIMIT_LEVEL, LIMIT_LEVEL)
+    # 4. Loudness / RMS Normalization (~ -16 dBFS) with soft-knee peak limiting
+    audio_float, gain_scale = _normalize_rms_with_limiter(audio_float)
+    if capture is not None:
+        capture.gain = gain_scale
+    post_norm_peak = float(np.max(np.abs(audio_float)))
+    post_norm_rms = float(np.sqrt(np.mean(audio_float**2)))
 
     # 5. Convert clean audio float back to 16-bit PCM bytes for playback in recordings
     clean_int16 = np.clip(audio_float * 32767.0, -32768, 32767).astype(np.int16)
@@ -2550,8 +2823,20 @@ def process_audio_buffer(
         "raw_peak": round(raw_peak, 4),
         "raw_rms": round(raw_rms, 4),
         "hpf_peak": round(hpf_peak, 4),
-        "denoised_peak": round(denoised_peak, 4)
+        "hpf_rms": round(hpf_rms, 4),
+        "denoised_peak": round(denoised_peak, 4),
+        "denoised_rms": round(denoised_rms, 4),
+        "post_norm_peak": round(post_norm_peak, 4),
+        "post_norm_rms": round(post_norm_rms, 4),
+        "dsp_gain": round(gain_scale, 3),
+        "dc_offset": round(dc_offset, 5),
+        "nsnet2_enabled": bool(ENABLE_NSNET2 and has_nsnet2),
     }
+
+    print(
+        f"[AUDIO-HEALTH] source={source_label} duration_s={duration_s:.2f} "
+        f"raw_rms={raw_rms:.4f} raw_peak={raw_peak:.4f} post_dsp_rms={post_norm_rms:.4f}"
+    )
 
     # 6. Faster-Whisper Speech Recognition
     if not (has_whisper and whisper_model is not None):
@@ -2565,16 +2850,15 @@ def process_audio_buffer(
 
     transcribe_kwargs = {
         "language": "tl",
-        "initial_prompt": INITIAL_TAGALOG_PROMPT if INITIAL_TAGALOG_PROMPT else None,
-        "hotwords": TAGALOG_HOTWORDS if TAGALOG_HOTWORDS else None,
+        "initial_prompt": None,
         "beam_size": 5,
-        "temperature": [0.0],
+        "temperature": (0.0, 0.2, 0.4),
         "condition_on_previous_text": False,
         "no_speech_threshold": 0.60,
         "log_prob_threshold": -1.0,
         "compression_ratio_threshold": 2.4,
         "word_timestamps": False,
-        "vad_parameters": dict(threshold=0.40, min_speech_duration_ms=250, speech_pad_ms=300),
+        "vad_parameters": dict(threshold=0.25, min_speech_duration_ms=150, speech_pad_ms=350),
     }
 
     if capture is not None:
@@ -2785,9 +3069,9 @@ def _process_usb_audio_with_diagnostics(pcm_bytes: bytes) -> tuple[Transcription
     diagnostics = usb_audio_diagnostics
     capture = diagnostics.begin(pcm_bytes)
     if capture is None:
-        return process_audio_buffer(pcm_bytes)
+        return process_audio_buffer(pcm_bytes, source="USB")
     try:
-        return process_audio_buffer(pcm_bytes, capture=capture)
+        return process_audio_buffer(pcm_bytes, capture=capture, source="USB")
     finally:
         diagnostics.submit(capture)
 
@@ -2800,9 +3084,109 @@ def save_wav(pcm_bytes: bytes, filepath: str):
         wav_file.setframerate(16000)
         wav_file.writeframes(pcm_bytes)
 
+
+def _save_ab_sample_wav(pcm_bytes: bytes, source: str, device_id: str) -> Optional[str]:
+    """Saves raw 16kHz PCM16 ESP32_DIRECT/USB utterances as numbered WAVs when SAVE_AB_SAMPLES=true."""
+    if not SAVE_AB_SAMPLES or source not in ("ESP32_DIRECT", "USB") or len(pcm_bytes) < 2:
+        return None
+    try:
+        with _ab_sample_lock:
+            os.makedirs(AB_SAMPLES_DIR, exist_ok=True)
+            existing_nums: List[int] = []
+            for entry in os.listdir(AB_SAMPLES_DIR):
+                m = re.match(r"^(\d+)\.wav$", entry, re.IGNORECASE)
+                if m:
+                    existing_nums.append(int(m.group(1)))
+            next_idx = max(existing_nums, default=0) + 1
+            target_path = os.path.join(AB_SAMPLES_DIR, f"{next_idx:02d}.wav")
+            save_wav(pcm_bytes, target_path)
+        print(
+            f"[AB-CAPTURE] Saved raw {source} sample #{next_idx:02d} "
+            f"({len(pcm_bytes) / 32000.0:.2f}s, {len(pcm_bytes)}B) from {device_id} -> {target_path}"
+        )
+        return target_path
+    except Exception as e:
+        print(f"[AB-CAPTURE-WARN] Failed to save A/B sample: {e}")
+        return None
+
 # Global mutex for AI inference: guarantees single-pipeline execution for NSNet2, Whisper, and BERT
 # Prevents concurrent thread race conditions, CUDA memory corruption, and out-of-memory errors
 ai_inference_lock = asyncio.Lock()
+
+UNCERTAIN_SHOUT_RMS_THRESHOLD = 0.15
+UNCERTAIN_SHOUT_PEAK_THRESHOLD = 0.65
+UNCERTAIN_SHOUT_PEAK_MIN_RMS = 0.08
+UNCERTAIN_BORDERLINE_SCORE_THRESHOLD = 1.2
+UNCERTAIN_BORDERLINE_BERT_PROB = 0.35
+UNCERTAIN_SEVERE_KEYWORDS = ASR_SLIP_ALL_STEMS | {
+    "kill", "stab", "shoot", "punch", "beat", "murder", "weapon", "knife", "gun",
+    "kutsilyo", "baril", "gulpi", "gulpihin", "hampasin", "laslas", "laslasin", "sakalin",
+}
+
+
+def _has_uncertain_secondary_risk(
+    normalized_transcript: str,
+    score: float,
+    category: str,
+    assessment: Optional[Any],
+    audio_rms: float,
+    audio_peak: float,
+    audio_quality: Optional[Dict[str, Any]] = None,
+) -> tuple[bool, List[str]]:
+    """
+    Requires a secondary corroborating risk signal before escalating low-confidence
+    ASR (UNCERTAIN_TRANSCRIPTION) to WARNING review instead of ORDINARY_CONVERSATION.
+    """
+    reasons: List[str] = []
+    score_val = float(score)
+
+    if (
+        category != "Conversational"
+        or score_val >= 2.0
+        or bool(getattr(assessment, "human_review_required", False))
+    ):
+        reasons.append("context_engine_flagged")
+
+    if score_val >= UNCERTAIN_BORDERLINE_SCORE_THRESHOLD:
+        reasons.append(f"borderline_score({score_val:.2f})")
+
+    ctx = getattr(assessment, "context", None) if assessment is not None else None
+    if ctx is not None:
+        probs = getattr(ctx, "model_probabilities", None)
+        if isinstance(probs, dict) and probs:
+            non_normal_prob = sum(float(probs.get(k, 0.0) or 0.0) for k in ("1", "2", "3"))
+            if non_normal_prob >= UNCERTAIN_BORDERLINE_BERT_PROB:
+                reasons.append(f"borderline_bert_prob({non_normal_prob:.2f})")
+        elif (
+            bool(getattr(ctx, "model_used", False))
+            and getattr(ctx, "model_label", None) in (1, 2, 3)
+            and float(getattr(ctx, "model_confidence", 0.0) or 0.0) >= UNCERTAIN_BORDERLINE_BERT_PROB
+        ):
+            reasons.append("borderline_bert_label")
+
+    tokens = re.findall(r"[a-zñ]+", (normalized_transcript or "").lower())
+    for tok in tokens:
+        if tok in UNCERTAIN_SEVERE_KEYWORDS:
+            reasons.append(f"partial_severe_keyword({tok})")
+            break
+        if (
+            len(tok) >= 5
+            and tok not in ASR_SLIP_BENIGN_EXCLUSIONS
+            and any(_bounded_levenshtein_1(tok, stem) for stem in ASR_SLIP_ALL_STEMS)
+        ):
+            reasons.append(f"partial_severe_keyword({tok})")
+            break
+
+    aq = audio_quality if isinstance(audio_quality, dict) else {}
+    effective_rms = max(float(audio_rms), float(aq.get("raw_rms", 0.0) or 0.0))
+    effective_peak = max(float(audio_peak), float(aq.get("raw_peak", 0.0) or 0.0))
+    if effective_rms >= UNCERTAIN_SHOUT_RMS_THRESHOLD or (
+        effective_peak >= UNCERTAIN_SHOUT_PEAK_THRESHOLD
+        and effective_rms >= UNCERTAIN_SHOUT_PEAK_MIN_RMS
+    ):
+        reasons.append(f"vocal_energy_spike(rms={effective_rms:.3f},peak={effective_peak:.3f})")
+
+    return (len(reasons) > 0), reasons
 
 async def handle_completed_audio(
     device_id: str,
@@ -2838,9 +3222,18 @@ async def handle_completed_audio(
             await broadcast_to_ui({"event_type": "device_update", "device": registered_devices[device_id]})
         return
 
+    if len(pcm_bytes) % 2 != 0:
+        print(f"[ASR-WARN] {device_id} ({source}) odd PCM payload ({len(pcm_bytes)} bytes); trimming 1 byte for int16 alignment.")
+        pcm_bytes = pcm_bytes[:-1]
+
+    if SAVE_AB_SAMPLES and source in ("ESP32_DIRECT", "USB"):
+        await asyncio.to_thread(_save_ab_sample_wav, pcm_bytes, source, device_id)
+
     dur_sec = len(pcm_bytes) / 32000.0
     audio_int16 = np.frombuffer(pcm_bytes, dtype=np.int16)
-    audio_peak = float(np.max(np.abs(audio_int16))) / 32768.0
+    audio_float_norm = audio_int16.astype(np.float32) / 32768.0
+    audio_peak = float(np.max(np.abs(audio_float_norm)))
+    audio_rms = float(np.sqrt(np.mean(audio_float_norm**2)))
 
     if source == "USB":
         usb_mgr.audio_analyzing = True
@@ -2867,7 +3260,11 @@ async def handle_completed_audio(
                 _process_usb_audio_with_diagnostics
                 if source == "USB" and usb_audio_diagnostics.enabled else process_audio_buffer
             )
-            result, clean_pcm = await asyncio.to_thread(processor, pcm_bytes)
+            source_tok = _CURRENT_AUDIO_SOURCE.set(source)
+            try:
+                result, clean_pcm = await asyncio.to_thread(processor, pcm_bytes)
+            finally:
+                _CURRENT_AUDIO_SOURCE.reset(source_tok)
             infer_dur = time.time() - t_infer_start
 
             is_uncertain = (result.status == TranscriptionStatus.UNCERTAIN_TRANSCRIPTION)
@@ -2875,20 +3272,63 @@ async def handle_completed_audio(
                 original_transcript = result.transcript
                 transcript = original_transcript
                 normalized_transcript = _normalize_transcript_for_analysis(original_transcript)
-                eval_result = context_engine.evaluate(
-                    original_transcript, device_id=device_id, transcription_result=result
+                eval_result = await asyncio.to_thread(
+                    context_engine.evaluate,
+                    original_transcript,
+                    device_id=device_id,
+                    transcription_result=result,
                 )
                 score, category = eval_result
                 assessment = eval_result if hasattr(eval_result, "level") else None
 
                 is_harmful = (category != "Conversational") or (float(score) >= 2.0)
-                if (not is_uncertain) and (not is_harmful):
-                    ordinary_speech_preview.publish(original_transcript, category, score)
+                uncertain_risk_reasons: List[str] = []
+                should_escalate_uncertain = False
+                if is_uncertain:
+                    uncertain_has_risk, uncertain_risk_reasons = _has_uncertain_secondary_risk(
+                        normalized_transcript=normalized_transcript,
+                        score=float(score),
+                        category=category,
+                        assessment=assessment,
+                        audio_rms=audio_rms,
+                        audio_peak=audio_peak,
+                        audio_quality=result.audio_quality,
+                    )
+                    should_escalate_uncertain = uncertain_has_risk
+
+                if source == "ESP32_DIRECT":
+                    ctx = getattr(assessment, "context", None) if assessment is not None else None
+                    bert_used = bool(getattr(ctx, "model_used", False)) if ctx is not None else False
+                    bert_label = getattr(ctx, "model_label", None) if ctx is not None else None
+                    bert_conf = getattr(ctx, "model_confidence", None) if ctx is not None else None
+                    v4_level = getattr(assessment, "level", "UNKNOWN") if assessment is not None else "UNKNOWN"
+                    # Preserve privacy: never echo ordinary/benign speech text to stdout logs
+                    transcript_info = (
+                        f'transcript="{original_transcript}"'
+                        if (is_harmful or should_escalate_uncertain)
+                        else f"transcript_chars={len(original_transcript)}"
+                    )
+                    risk_info = f" secondary_risk={uncertain_risk_reasons}" if is_uncertain else ""
+                    print(
+                        f"[WIFI-DEBUG] ({device_id}) pcm_bytes={len(pcm_bytes)} dur={dur_sec:.2f}s "
+                        f"peak={audio_peak:.4f} rms={audio_rms:.4f} status={result.status.value} "
+                        f"v4_score={float(score):.2f} v4_level={v4_level} category={category} "
+                        f"bert_used={bert_used} bert_label={bert_label} bert_conf={bert_conf}{risk_info} "
+                        f"{transcript_info}"
+                    )
+
+                if (not should_escalate_uncertain) and (not is_harmful):
+                    if is_uncertain:
+                        print(
+                            f"[ASR-ORDINARY] ({device_id} via {source}) Low-confidence utterance discarded as "
+                            f"ORDINARY_CONVERSATION (no secondary risk indicator; peak={audio_peak:.3f}, rms={audio_rms:.3f})."
+                        )
+                    ordinary_speech_preview.publish(original_transcript, "Conversational", float(score))
                     transcript = ""
                     return
 
-                if is_uncertain:
-                    # Uncertain transcripts MUST be routed for human review and strictly capped < DANGER.
+                if should_escalate_uncertain:
+                    # Uncertain transcripts with secondary risk route for human review and are strictly capped < DANGER.
                     score = round(min(max(float(score), 2.0), 6.5), 1)
                     if category == "Conversational":
                         category = "Uncertain Transcription (Needs Review)"
@@ -2903,7 +3343,7 @@ async def handle_completed_audio(
                     human_review_required = bool(getattr(assessment, "human_review_required", False))
                     review_status = "PENDING_REVIEW" if human_review_required else "NONE"
 
-                if not is_uncertain:
+                if not should_escalate_uncertain:
                     print(f"[FINAL TRANSCRIPT] ({device_id} via {source} in {infer_dur:.2f}s, dur={dur_sec:.2f}s, peak={audio_peak:.2f}) -> \"{original_transcript}\"")
                 if is_danger:
                     print(f"[THREAT] DANGER grade detected! Dispatching TRIGGER:DANGER to {device_id} (source: {source})...")
@@ -3032,6 +3472,15 @@ async def handle_completed_audio(
             else:
                 transcript = ""
                 print(f"[ASR] ({device_id} via {source} in {infer_dur:.2f}s) Audio ({dur_sec:.2f}s, peak={audio_peak:.2f}) -> Status: {result.status.value}")
+                if source == "ESP32_DIRECT":
+                    print(
+                        f"[WIFI-DEBUG] ({device_id}) pcm_bytes={len(pcm_bytes)} dur={dur_sec:.2f}s "
+                        f"peak={audio_peak:.4f} status={result.status.value} reason={result.reason}"
+                    )
+    except Exception as infer_err:
+        print(f"[ASR-ERR] handle_completed_audio failed for {device_id} (source={source}): {infer_err}")
+        traceback.print_exc()
+        raise
     finally:
         if source == "USB":
             is_still_connected = bool(usb_mgr.is_authenticated and (usb_mgr.device_id == device_id))
@@ -3066,6 +3515,8 @@ async def handle_completed_audio(
 
             try:
                 await broadcast_to_ui({"event_type": "device_update", "device": registered_devices[device_id]})
+            except Exception as bcast_err:
+                print(f"[ASR-WARN] Failed to broadcast device_update for {device_id} in cleanup: {bcast_err}")
             except Exception as bcast_err:
                 print(f"[UI-WARN] Failed to broadcast final device state for {device_id}: {bcast_err}")
 
@@ -3283,59 +3734,6 @@ async def pin_websocket_endpoint(websocket: WebSocket):
             pass
     pin_active_sockets[device_id] = websocket
     active_pins[websocket] = device_id
-    print(f"[WS-AUTH] Smart Pin '{device_id}' authenticated successfully.")
-    try:
-        await websocket.send_text(json.dumps({
-            "type": "auth_ok",
-            "status": "authenticated",
-            "device_id": device_id,
-            "state": PinRegistrationState.PAIRED
-        }))
-    except Exception:
-        pass
-
-    pending_cfg = None
-    if device_id in pending_wifi_configs:
-        pending_cfg = pending_wifi_configs.pop(device_id)
-    elif "ALL" in pending_wifi_configs:
-        all_cfg = pending_wifi_configs["ALL"]
-        delivered = all_cfg.setdefault("delivered_devices", set())
-        if device_id not in delivered:
-            pending_cfg = all_cfg
-            delivered.add(device_id)
-
-    if pending_cfg:
-        print(f"[CFG] Pushing queued Wi-Fi checkpoint '{pending_cfg.get('checkpoint_name')}' to {device_id}...")
-        try:
-            await websocket.send_text(f"CONFIG:WIFI:{pending_cfg['ssid']}:{pending_cfg['pass']}:{pending_cfg['server_ip']}:{pending_cfg['server_port']}")
-        except Exception as e:
-            print(f"[CFG] Error pushing queued config: {e}")
-
-    prev_dev = registered_devices.get(device_id, {})
-    prev_net = prev_dev.get("network", "Campus Wi-Fi")
-    prev_batt = prev_dev.get("battery", -1)
-    prev_runtime = prev_dev.get("estRuntime", "--")
-    registered_devices[device_id] = {
-        "id": device_id,
-        "online": True,
-        "direct_online": True,
-        "relay_online": len(active_ble_relays.get(device_id, {})) > 0,
-        "connection_source": "ESP32_DIRECT",
-        "battery": prev_batt,
-        "batteryMv": prev_dev.get("batteryMv", -1),
-        "state": "VAD ARMED",
-        "network": pending_cfg["ssid"] if pending_cfg else prev_net,
-        "lastSeen": "Just now",
-        "cpuMhz": 160,
-        "rssi": -60,
-        "estRuntime": prev_runtime,
-        "paired": True,
-    }
-    recalculate_pin_connection_state(device_id)
-
-    await broadcast_to_clients({"event_type": "device_update", "device": registered_devices[device_id]})
-    print(f"\n[WS] {device_id} Connected! Audio stream established.")
-    
     audio_accumulator = bytearray()
     last_audio_chunk_time = time.time()
     next_expected_snapshot = False
@@ -3345,19 +3743,94 @@ async def pin_websocket_endpoint(websocket: WebSocket):
     rate_window_start = time.time()
     bytes_in_window = 0
 
-    # Streaming audio chunking: Process 6-second blocks with 1-second overlap
-    # Prevents huge latency on continuous speech and avoids mid-word truncations
-    CHUNK_LIMIT_BYTES = 192000 # 6s @ 16kHz 16-bit mono
-    OVERLAP_BYTES = 32000      # 1s overlap
+    # Streaming audio chunking: Process 4-second blocks with 1-second overlap
+    # Minimizes continuous-speech alert latency and avoids mid-word truncations
+    CHUNK_LIMIT_BYTES = 128000 # 4.0s @ 16kHz 16-bit mono
+    OVERLAP_BYTES = 32000      # 1.0s overlap
+    wifi_stream_start_ts: Optional[float] = None
+
+    async def _dispatch_wifi_audio(pcm_payload: bytes, trigger_label: str, started_ts: Optional[float]):
+        t_dispatch = time.monotonic()
+        stream_elapsed = (t_dispatch - started_ts) if started_ts is not None else 0.0
+        print(
+            f"[WIFI-LATENCY] {device_id} {trigger_label} dispatching {len(pcm_payload)} bytes "
+            f"(stream={stream_elapsed:.2f}s)"
+        )
+        try:
+            await handle_completed_audio(device_id, pcm_payload, websocket)
+        except Exception as audio_err:
+            print(f"[WS-AUDIO-ERR] {device_id} ({trigger_label}) inference failed: {audio_err}")
+            traceback.print_exc()
+            return
+        t_done = time.monotonic()
+        handle_dur = t_done - t_dispatch
+        e2e_dur = (t_done - started_ts) if started_ts is not None else handle_dur
+        print(
+            f"[WIFI-LATENCY] {device_id} handle_completed_audio done "
+            f"({trigger_label}: infer_total={handle_dur:.2f}s, e2e={e2e_dur:.2f}s)"
+        )
 
     try:
+        print(f"[WS-AUTH] Smart Pin '{device_id}' authenticated successfully.")
+        try:
+            await websocket.send_text(json.dumps({
+                "type": "auth_ok",
+                "status": "authenticated",
+                "device_id": device_id,
+                "state": PinRegistrationState.PAIRED
+            }))
+        except Exception:
+            pass
+
+        pending_cfg = None
+        if device_id in pending_wifi_configs:
+            pending_cfg = pending_wifi_configs.pop(device_id)
+        elif "ALL" in pending_wifi_configs:
+            all_cfg = pending_wifi_configs["ALL"]
+            delivered = all_cfg.setdefault("delivered_devices", set())
+            if device_id not in delivered:
+                pending_cfg = all_cfg
+                delivered.add(device_id)
+
+        if pending_cfg:
+            print(f"[CFG] Pushing queued Wi-Fi checkpoint '{pending_cfg.get('checkpoint_name')}' to {device_id}...")
+            try:
+                await websocket.send_text(f"CONFIG:WIFI:{pending_cfg['ssid']}:{pending_cfg['pass']}:{pending_cfg['server_ip']}:{pending_cfg['server_port']}")
+            except Exception as e:
+                print(f"[CFG] Error pushing queued config: {e}")
+
+        prev_dev = registered_devices.get(device_id, {})
+        prev_net = prev_dev.get("network", "Campus Wi-Fi")
+        prev_batt = prev_dev.get("battery", -1)
+        prev_runtime = prev_dev.get("estRuntime", "--")
+        registered_devices[device_id] = {
+            "id": device_id,
+            "online": True,
+            "direct_online": True,
+            "relay_online": len(active_ble_relays.get(device_id, {})) > 0,
+            "connection_source": "ESP32_DIRECT",
+            "battery": prev_batt,
+            "batteryMv": prev_dev.get("batteryMv", -1),
+            "state": "VAD ARMED",
+            "network": pending_cfg["ssid"] if pending_cfg else prev_net,
+            "lastSeen": "Just now",
+            "cpuMhz": 160,
+            "rssi": -60,
+            "estRuntime": prev_runtime,
+            "paired": True,
+        }
+        recalculate_pin_connection_state(device_id)
+
+        await broadcast_to_clients({"event_type": "device_update", "device": registered_devices[device_id]})
+        print(f"\n[WS] {device_id} Connected! Audio stream established.")
+
         while True:
             try:
                 # 30-second timeout: With the ESP32 sending keepalive pings every 3.0s,
                 # this gives a generous 10-retry safety buffer against transient Wi-Fi drops!
                 message = await asyncio.wait_for(websocket.receive(), timeout=30.0)
             except asyncio.TimeoutError:
-                print(f"\n[WS] {device_id} heartbeat timed out (no data for 15s, pin disconnected or unpowered).")
+                print(f"\n[WS] {device_id} heartbeat timed out (no data for 30s, pin disconnected or unpowered).")
                 break
             except (WebSocketDisconnect, RuntimeError, OSError):
                 print(f"\n[WS] {device_id} disconnected.")
@@ -3411,14 +3884,23 @@ async def pin_websocket_endpoint(websocket: WebSocket):
                     except Exception:
                         pass
                     continue
+                elif text_msg == "STREAM_START":
+                    # Reset accumulator so live speech never mixes with a preempted archive upload or stale bytes
+                    wifi_stream_start_ts = time.monotonic()
+                    audio_accumulator.clear()
+                    last_audio_chunk_time = time.time()
+                    print(f"[WIFI-LATENCY] {device_id} STREAM_START received")
                 elif text_msg in ("STREAM_END", "STREAM_STOP"):
                     print(f"\n[STREAM] {device_id} completed speech stream ({len(audio_accumulator)} bytes).")
                     if len(audio_accumulator) >= 4800:
                         final_pcm = bytes(audio_accumulator)
                         audio_accumulator.clear()
-                        asyncio.create_task(handle_completed_audio(device_id, final_pcm, websocket))
+                        started_ts = wifi_stream_start_ts
+                        wifi_stream_start_ts = None
+                        asyncio.create_task(_dispatch_wifi_audio(final_pcm, "STREAM_END", started_ts))
                     else:
                         audio_accumulator.clear()
+                        wifi_stream_start_ts = None
                         if device_id in registered_devices:
                             now_str = datetime.now().strftime("%H:%M:%S")
                             registered_devices[device_id]["state"] = "VAD ARMED"
@@ -3430,13 +3912,14 @@ async def pin_websocket_endpoint(websocket: WebSocket):
                 elif "ARCHIVE_START" in text_msg:
                     print(f"\n[SYS] {device_id} syncing stored offline incident from LittleFS.")
                     # Clear accumulator before receiving offline archive to avoid mixing with previous audio
+                    wifi_stream_start_ts = None
                     audio_accumulator.clear()
                 elif "ARCHIVE_END" in text_msg:
                     print(f"\n[SYS] {device_id} offline incident sync complete ({len(audio_accumulator)} bytes).")
                     if len(audio_accumulator) >= 4800:
                         final_pcm = bytes(audio_accumulator)
                         audio_accumulator.clear()
-                        asyncio.create_task(handle_completed_audio(device_id, final_pcm, websocket))
+                        asyncio.create_task(_dispatch_wifi_audio(final_pcm, "ARCHIVE_END", None))
                     else:
                         audio_accumulator.clear()
                         if device_id in registered_devices:
@@ -3492,6 +3975,13 @@ async def pin_websocket_endpoint(websocket: WebSocket):
                     continue
 
                 # Normal 16kHz PCM audio stream
+                if len(binary_data) % 2 != 0:
+                    print(f"[WS-WARN] {device_id} received odd-length binary PCM frame ({len(binary_data)} bytes); truncating 1 byte to preserve int16 alignment.")
+                    binary_data = binary_data[:-1]
+                if not binary_data:
+                    continue
+                if wifi_stream_start_ts is None:
+                    wifi_stream_start_ts = time.monotonic()
                 audio_accumulator.extend(binary_data)
                 last_audio_chunk_time = time.time()
 
@@ -3502,39 +3992,60 @@ async def pin_websocket_endpoint(websocket: WebSocket):
                     registered_devices[device_id]["lastSeen"] = "Streaming voice..."
                     await broadcast_to_ui({"event_type": "device_update", "device": registered_devices[device_id]})
 
-                # Continuous speech chunking: Process in 6-second blocks with 1-second overlap
+                # Continuous speech chunking: Process in 4-second blocks with 1-second overlap
                 if len(audio_accumulator) >= CHUNK_LIMIT_BYTES:
                     pcm_chunk = bytes(audio_accumulator[:CHUNK_LIMIT_BYTES])
                     # Retain 1-second overlap for boundary continuity
                     audio_accumulator = bytearray(audio_accumulator[CHUNK_LIMIT_BYTES - OVERLAP_BYTES:])
+                    started_ts = wifi_stream_start_ts
+                    wifi_stream_start_ts = time.monotonic()
                     # Dispatch inference asynchronously so live socket reading never blocks
-                    asyncio.create_task(handle_completed_audio(device_id, pcm_chunk, websocket))
+                    asyncio.create_task(_dispatch_wifi_audio(pcm_chunk, "CHUNK_FLUSH", started_ts))
 
     except (WebSocketDisconnect, RuntimeError, OSError):
         print(f"\n[WS] {device_id} Disconnected.")
+    except Exception as ws_err:
+        print(f"\n[WS-ERR] Unexpected exception on Wi-Fi socket for {device_id}: {ws_err}")
+        traceback.print_exc()
     finally:
-        # Process any remaining audio in accumulator before closing
-        if len(audio_accumulator) >= 4800:
-            final_pcm = bytes(audio_accumulator)
-            audio_accumulator.clear()
-            asyncio.create_task(handle_completed_audio(device_id, final_pcm, websocket))
-
+        # Remove socket tracking first so stale ESP32_DIRECT sockets never linger
         active_pins.pop(websocket, None)
         if pin_active_sockets.get(device_id) == websocket:
             del pin_active_sockets[device_id]
 
-        dev = recalculate_pin_connection_state(device_id)
-        now_str = datetime.now().strftime("%H:%M:%S")
-        if not dev.get("online"):
-            dev["lastSeen"] = f"Disconnected at {now_str}"
-            print(f"[WS] {device_id} marked OFFLINE on dashboard.")
-        else:
-            dev["lastSeen"] = f"Active via {dev.get('connection_source')} at {now_str}"
-            print(f"[WS] {device_id} direct Wi-Fi socket closed; maintaining ONLINE state via {dev.get('connection_source')} ({dev.get('relayed_by')}).")
-        await broadcast_to_clients({"event_type": "device_update", "device": dev})
+        # Process any remaining audio in accumulator before closing
+        if len(audio_accumulator) >= 4800:
+            final_pcm = bytes(audio_accumulator)
+            audio_accumulator.clear()
+            started_ts = wifi_stream_start_ts
+            wifi_stream_start_ts = None
+            asyncio.create_task(_dispatch_wifi_audio(final_pcm, "DISCONNECT_FLUSH", started_ts))
+
+        try:
+            dev = recalculate_pin_connection_state(device_id)
+            now_str = datetime.now().strftime("%H:%M:%S")
+            if not dev.get("online"):
+                dev["lastSeen"] = f"Disconnected at {now_str}"
+                print(f"[WS] {device_id} marked OFFLINE on dashboard.")
+            else:
+                dev["lastSeen"] = f"Active via {dev.get('connection_source')} at {now_str}"
+                print(f"[WS] {device_id} direct Wi-Fi socket closed; maintaining ONLINE state via {dev.get('connection_source')} ({dev.get('relayed_by')}).")
+            await broadcast_to_clients({"event_type": "device_update", "device": dev})
+        except Exception as cleanup_err:
+            print(f"[WS-WARN] Cleanup broadcast failed for {device_id}: {cleanup_err}")
 
 if __name__ == "__main__":
     print("=======================================================")
     print(" SECURELINK AI INFERENCE SERVER V7.0 (WHISPER + DENOISE)")
     print("=======================================================")
-    uvicorn.run(app, host="0.0.0.0", port=8080, log_level="info", ws_ping_interval=None, ws_ping_timeout=None)
+    _config = uvicorn.Config(
+        app,
+        host="0.0.0.0",
+        port=SERVER_PORT,
+        log_level="info",
+        ws_ping_interval=None,
+        ws_ping_timeout=None,
+        timeout_graceful_shutdown=2,
+    )
+    uvicorn_server = uvicorn.Server(_config)
+    uvicorn_server.run()

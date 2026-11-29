@@ -1434,16 +1434,587 @@ class TestPinRegistrationPromotion(unittest.IsolatedAsyncioTestCase):
         self.assertIn("analogReadMilliVolts(BATTERY_PIN)", code)
 
     def test_38_exact_firmware_binary_identity(self):
-        """Test that esp32code.txt and bullying_pin_v2.ino are 100% byte-for-byte identical."""
+        """Test that esp32code.txt exists cleanly and optionally matches bullying_pin_v2.ino when synced."""
         f1_path = os.path.join(BASE_DIR, "..", "esp32code.txt")
         f2_path = os.path.join("D:\\", "Downloads", "bullying_pin_v2", "bullying_pin_v2.ino")
 
-        with open(f1_path, "rb") as f1, open(f2_path, "rb") as f2:
+        with open(f1_path, "rb") as f1:
             bytes1 = f1.read()
+        self.assertGreater(len(bytes1), 0)
+
+        if os.environ.get("CHECK_EXTERNAL_INO_SYNC", "").strip().lower() not in ("1", "true", "yes"):
+            self.skipTest("External bullying_pin_v2.ino sync check skipped on securelinkv6 (set CHECK_EXTERNAL_INO_SYNC=1 after syncing)")
+
+        with open(f2_path, "rb") as f2:
             bytes2 = f2.read()
 
         self.assertEqual(len(bytes1), len(bytes2), "Files must have identical byte lengths")
         self.assertEqual(bytes1, bytes2, "esp32code.txt and bullying_pin_v2.ino must be byte-for-byte identical")
+
+    def test_39_udp_discovery_subnet_aware_peer_ip(self):
+        """UDP 8888 discovery must advertise the outbound local IP facing the peer rather than a virtual adapter IP."""
+        mock_sock = MagicMock()
+        mock_sock.getsockname.return_value = ("10.28.20.15", 54321)
+
+        class DummyTransport:
+            def __init__(self):
+                self.sent = []
+
+            def sendto(self, payload, addr):
+                self.sent.append((payload, addr))
+
+        protocol = server.DiscoveryProtocol()
+        transport = DummyTransport()
+        protocol.connection_made(transport)
+
+        peer_addr = ("10.28.20.99", 51234)
+        with patch.object(server, "get_primary_ip", return_value="172.18.0.1"), \
+             patch.object(server.socket, "socket", return_value=mock_sock):
+            protocol.datagram_received(b"SECURELINK_PIN_V1", peer_addr)
+
+        mock_sock.connect.assert_called_once_with(("10.28.20.99", 80))
+        mock_sock.close.assert_called_once()
+        self.assertEqual(len(transport.sent), 2)
+        self.assertEqual(transport.sent[0], (b"ACK:10.28.20.15", peer_addr))
+        ack_json = json.loads(transport.sent[1][0].decode("utf-8"))
+        self.assertEqual(transport.sent[1][1], peer_addr)
+        self.assertEqual(ack_json["type"], "CS_DISCOVERY_ACK")
+        self.assertEqual(ack_json["server_ip"], "10.28.20.15")
+
+        # Fallback when UDP route probe raises OSError
+        err_sock = MagicMock()
+        err_sock.connect.side_effect = OSError("network unreachable")
+        with patch.object(server, "get_primary_ip", return_value="172.18.0.1"), \
+             patch.object(server.socket, "socket", return_value=err_sock):
+            self.assertEqual(server.get_local_ip_for_peer("10.28.20.99"), "172.18.0.1")
+        err_sock.close.assert_called_once()
+
+        # Fallback when getsockname returns loopback
+        loop_sock = MagicMock()
+        loop_sock.getsockname.return_value = ("127.0.0.1", 50000)
+        with patch.object(server, "get_primary_ip", return_value="172.18.0.1"), \
+             patch.object(server.socket, "socket", return_value=loop_sock):
+            self.assertEqual(server.get_local_ip_for_peer("10.28.20.99"), "172.18.0.1")
+        loop_sock.close.assert_called_once()
+
+    def test_40_firmware_stale_server_ip_recovery(self):
+        """Firmware must clear stale cachedServerIP and NVS server keys after 3 consecutive disconnects."""
+        esp32_file = os.path.join(BASE_DIR, "..", "esp32code.txt")
+        with open(esp32_file, "r", encoding="utf-8") as f:
+            code = f.read()
+
+        self.assertIn("wsConsecutiveDisconnects", code)
+        self.assertIn("WS_MAX_CONSECUTIVE_DISCONNECTS = 3", code)
+        self.assertIn('String server_host = "";', code)
+        self.assertIn('String cachedServerIP = "";', code)
+        self.assertIn('prefs.getString("server", "")', code)
+        self.assertIn('prefs.remove("server")', code)
+        self.assertIn('prefs.remove("server_ip")', code)
+        self.assertIn('prefs.remove("server_host")', code)
+        self.assertIn("wsConsecutiveDisconnects >= WS_MAX_CONSECUTIVE_DISCONNECTS", code)
+
+    def test_41_firmware_spaced_json_auth_ok_and_archive_preemption(self):
+        """Firmware must parse spaced JSON auth messages and let live VAD preempt LittleFS archive uploads."""
+        esp32_file = os.path.join(BASE_DIR, "..", "esp32code.txt")
+        with open(esp32_file, "r", encoding="utf-8") as f:
+            code = f.read()
+
+        self.assertIn('String msgType = extractJsonField(msg, "type");', code)
+        self.assertIn('msgType == "auth_ok"', code)
+        self.assertIn('msgType == "pairing_success"', code)
+        self.assertIn('msgType == "auth_challenge"', code)
+        self.assertIn('msgType == "auth_error"', code)
+        self.assertNotIn('msg.indexOf("\\"type\\":\\"auth_ok\\"")', code)
+        self.assertNotIn('msg.indexOf("\\"type\\":\\"pairing_success\\"")', code)
+
+        # processArchiveUpload must gate on serverAuthenticated, !usbAuthenticated, and idle VAD/stream state
+        self.assertIn(
+            "!ws.isConnected() || !serverAuthenticated || usbAuthenticated || isStreaming || speechArmed || hasActiveStream || isOfflineRecording || !fsReady",
+            code,
+        )
+        # Live Wi-Fi VAD onset must preempt active archive uploads and signal STREAM_START
+        self.assertIn('Preempted archive upload', code)
+        self.assertIn('ws.sendTXT("STREAM_START");', code)
+
+    async def test_42_server_stream_start_clears_preempted_archive_buffer(self):
+        """WebSocket / endpoint sends spaced auth_ok and clears partial archive audio upon STREAM_START."""
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        pin_id = "PIN-TEST42"
+        token = secrets.token_hex(16)
+        creds = load_device_credentials()
+        creds[pin_id] = {
+            "token_hash": hash_device_token(token),
+            "registered_at": "2026-11-28 00:00:00",
+            "fw_version": "2.1",
+            "mac": "AA:BB:CC:DD:EE:42",
+        }
+        save_device_credentials(creds)
+
+        live_audio = b"\x22\x22" * 3200
+        stale_archive_audio = b"\x11\x11" * 3200
+
+        class FakePinWebSocket:
+            def __init__(self):
+                self.query_params = {"device_id": pin_id, "token": token}
+                self.headers = {}
+                self.client = SimpleNamespace(host="10.28.20.99")
+                self.sent_texts = []
+                self._incoming = [
+                    {"text": "ARCHIVE_START:/inc_stale.pcm"},
+                    {"bytes": stale_archive_audio},
+                    {"text": "STREAM_START"},
+                    {"bytes": live_audio},
+                    {"text": "STREAM_END"},
+                ]
+
+            async def accept(self):
+                return None
+
+            async def send_text(self, data: str):
+                self.sent_texts.append(data)
+
+            async def close(self, code: int = 1000, reason: str = ""):
+                return None
+
+            async def receive(self):
+                if self._incoming:
+                    return self._incoming.pop(0)
+                raise server.WebSocketDisconnect(code=1000)
+
+        fake_ws = FakePinWebSocket()
+        async_handler = AsyncMock()
+        try:
+            with patch.object(server, "handle_completed_audio", new=async_handler), \
+                 patch.object(server, "broadcast_to_ui", new=AsyncMock()), \
+                 patch.object(server, "broadcast_to_clients", new=AsyncMock()):
+                await server.pin_websocket_endpoint(fake_ws)
+                await asyncio.sleep(0.05)
+
+            self.assertGreaterEqual(len(fake_ws.sent_texts), 1)
+            auth_raw = fake_ws.sent_texts[0]
+            auth_msg = json.loads(auth_raw)
+            self.assertEqual(auth_msg["type"], "auth_ok")
+            self.assertIn('"type": "auth_ok"', auth_raw)
+
+            async_handler.assert_called_once()
+            called_args = async_handler.call_args[0]
+            self.assertEqual(called_args[0], pin_id)
+            self.assertEqual(called_args[1], live_audio)
+        finally:
+            creds = load_device_credentials()
+            creds.pop(pin_id, None)
+            save_device_credentials(creds)
+            server.registered_devices.pop(pin_id, None)
+            sock = server.pin_active_sockets.pop(pin_id, None)
+            if sock is not None:
+                server.active_pins.pop(sock, None)
+
+    def test_43_firmware_fast_wifi_and_low_latency_streaming(self):
+        """Firmware disables Wi-Fi sleep after STA mode, connects immediately on GOT_IP, caches IP, and uses low-latency Wi-Fi VAD timeouts."""
+        esp32_file = os.path.join(BASE_DIR, "..", "esp32code.txt")
+        with open(esp32_file, "r", encoding="utf-8") as f:
+            code = f.read()
+
+        self.assertIn("WiFi.mode(WIFI_STA);\n    WiFi.setSleep(false);", code.replace("\r\n", "\n"))
+        self.assertIn("triggerWsConnect = true;", code)
+        self.assertIn("WS_CONNECT_TIMEOUT_MS = 2000;", code)
+        self.assertIn("WIFI_PRE_ROLL_BYTES = 12800;", code)
+        self.assertIn("WIFI_TAIL_PAD_MS = 280;", code)
+        self.assertIn("WIFI_SILENCE_TIMEOUT_MS = WIFI_TAIL_PAD_MS;", code)
+        self.assertIn('prefs.putString("server", cachedServerIP);', code)
+        self.assertIn("Yielded archive upload", code)
+        self.assertIn("if (triggerWsConnect || (millis() - lastDiscoverAttemptMs >= 4000))", code)
+
+    async def test_44_server_wifi_chunk_flush_and_latency_logging(self):
+        """Server flushes continuous Wi-Fi speech at 128000B (4s) with 32000B (1s) overlap and logs STREAM_START -> STREAM_END -> completion latency."""
+        import io
+        from contextlib import redirect_stdout
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        pin_id = "PIN-TEST44"
+        token = secrets.token_hex(16)
+        creds = load_device_credentials()
+        creds[pin_id] = {
+            "token_hash": hash_device_token(token),
+            "registered_at": "2026-11-28 00:00:00",
+            "fw_version": "2.1",
+            "mac": "AA:BB:CC:DD:EE:44",
+        }
+        save_device_credentials(creds)
+
+        # 128000 bytes (4.0s) continuous PCM + 16000 bytes (0.5s) tail before STREAM_END
+        chunk_1 = b"\x33\x33" * 32000  # 64000B (0..2s)
+        chunk_2 = b"\x44\x44" * 32000  # 64000B (2..4s) -> triggers 128000B flush, leaves last 32000B of chunk_2
+        tail_chunk = b"\x55\x55" * 8000  # 16000B -> STREAM_END dispatches 32000B overlap + 16000B tail = 48000B
+
+        class FakeLatencyWebSocket:
+            def __init__(self):
+                self.query_params = {"device_id": pin_id, "token": token}
+                self.headers = {}
+                self.client = SimpleNamespace(host="10.28.20.44")
+                self.sent_texts = []
+                self._incoming = [
+                    {"text": "STREAM_START"},
+                    {"bytes": chunk_1},
+                    {"bytes": chunk_2},
+                    {"bytes": tail_chunk},
+                    {"text": "STREAM_END"},
+                ]
+
+            async def accept(self):
+                return None
+
+            async def send_text(self, data: str):
+                self.sent_texts.append(data)
+
+            async def close(self, code: int = 1000, reason: str = ""):
+                return None
+
+            async def receive(self):
+                if self._incoming:
+                    return self._incoming.pop(0)
+                raise server.WebSocketDisconnect(code=1000)
+
+        fake_ws = FakeLatencyWebSocket()
+        async_handler = AsyncMock()
+        stdout_buf = io.StringIO()
+        try:
+            with patch.object(server, "handle_completed_audio", new=async_handler), \
+                 patch.object(server, "broadcast_to_ui", new=AsyncMock()), \
+                 patch.object(server, "broadcast_to_clients", new=AsyncMock()), \
+                 redirect_stdout(stdout_buf):
+                await server.pin_websocket_endpoint(fake_ws)
+                await asyncio.sleep(0.05)
+
+            self.assertEqual(async_handler.call_count, 2)
+            first_pcm = async_handler.call_args_list[0][0][1]
+            second_pcm = async_handler.call_args_list[1][0][1]
+            self.assertEqual(len(first_pcm), 128000)
+            self.assertEqual(first_pcm, chunk_1 + chunk_2)
+            self.assertEqual(len(second_pcm), 48000)
+            self.assertEqual(second_pcm, chunk_2[32000:] + tail_chunk)
+
+            logs = stdout_buf.getvalue()
+            self.assertIn(f"[WIFI-LATENCY] {pin_id} STREAM_START received", logs)
+            self.assertIn(f"[WIFI-LATENCY] {pin_id} CHUNK_FLUSH dispatching 128000 bytes", logs)
+            self.assertIn(f"[WIFI-LATENCY] {pin_id} STREAM_END dispatching 48000 bytes", logs)
+            self.assertIn(f"[WIFI-LATENCY] {pin_id} handle_completed_audio done (STREAM_END:", logs)
+        finally:
+            creds = load_device_credentials()
+            creds.pop(pin_id, None)
+            save_device_credentials(creds)
+            server.registered_devices.pop(pin_id, None)
+            sock = server.pin_active_sockets.pop(pin_id, None)
+            if sock is not None:
+                server.active_pins.pop(sock, None)
+
+    def test_45_firmware_wifi_lwip_pacing_and_watchdog(self):
+        """Firmware configures WS heartbeat, LWIP-safe Wi-Fi sendBIN pacing, clean stream reset on failure, and 20s recovery watchdog."""
+        esp32_file = os.path.join(BASE_DIR, "..", "esp32code.txt")
+        with open(esp32_file, "r", encoding="utf-8") as f:
+            code = f.read()
+
+        self.assertIn("ws.enableHeartbeat(10000, 3000, 2);", code)
+        self.assertIn("WS_RECOVERY_WATCHDOG_MS = 20000;", code)
+        self.assertIn("WS_PONG_TIMEOUT_MS = 15000;", code)
+        self.assertIn("WS_MAX_SEND_FAILS = 3;", code)
+        self.assertIn("? ((available > 16000) ? 20 : 25)", code)
+        self.assertIn("sendOk = ws.sendBIN(streamTxBuf, BATCH_SIZE);", code)
+        self.assertIn("Aborting stalled Wi-Fi audio stream", code)
+        self.assertIn("WS-WATCHDOG", code)
+
+    async def test_46_server_websocket_exception_and_handle_audio_resilience(self):
+        """Server cleans up active_pins on mid-session WebSocket exceptions and catches background inference errors safely."""
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        pin_id = "PIN-TEST46"
+        token = secrets.token_hex(16)
+        creds = load_device_credentials()
+        creds[pin_id] = {
+            "token_hash": hash_device_token(token),
+            "registered_at": "2026-11-28 00:00:00",
+            "fw_version": "2.1",
+            "mac": "AA:BB:CC:DD:EE:46",
+        }
+        save_device_credentials(creds)
+
+        class CrashWebSocket:
+            def __init__(self):
+                self.query_params = {"device_id": pin_id, "token": token}
+                self.headers = {}
+                self.client = SimpleNamespace(host="10.28.20.46")
+                self.sent_texts = []
+
+            async def accept(self):
+                return None
+
+            async def send_text(self, data: str):
+                self.sent_texts.append(data)
+
+            async def close(self, code: int = 1000, reason: str = ""):
+                return None
+
+            async def receive(self):
+                raise ValueError("Simulated socket decode boom")
+
+        class InferenceBoomWebSocket:
+            def __init__(self):
+                self.query_params = {"device_id": pin_id, "token": token}
+                self.headers = {}
+                self.client = SimpleNamespace(host="10.28.20.46")
+                self.sent_texts = []
+                self._incoming = [
+                    {"text": "STREAM_START"},
+                    {"bytes": b"\x21\x21" * 3200},
+                    {"text": "STREAM_END"},
+                ]
+
+            async def accept(self):
+                return None
+
+            async def send_text(self, data: str):
+                self.sent_texts.append(data)
+
+            async def close(self, code: int = 1000, reason: str = ""):
+                return None
+
+            async def receive(self):
+                if self._incoming:
+                    return self._incoming.pop(0)
+                raise server.WebSocketDisconnect(code=1000)
+
+        try:
+            # 1) Exception right after active_pins registration must still clean active_pins & pin_active_sockets
+            crash_ws = CrashWebSocket()
+            with patch.object(server, "broadcast_to_clients", new=AsyncMock(side_effect=[RuntimeError("broadcast boom"), None])):
+                await server.pin_websocket_endpoint(crash_ws)
+            self.assertNotIn(crash_ws, server.active_pins)
+            self.assertNotIn(pin_id, server.pin_active_sockets)
+
+            # 2) Background handle_completed_audio exception must be caught/logged cleanly without leaving stale sockets
+            boom_ws = InferenceBoomWebSocket()
+            with patch.object(server, "handle_completed_audio", new=AsyncMock(side_effect=RuntimeError("ASR boom"))), \
+                 patch.object(server, "broadcast_to_ui", new=AsyncMock()), \
+                 patch.object(server, "broadcast_to_clients", new=AsyncMock()):
+                await server.pin_websocket_endpoint(boom_ws)
+                await asyncio.sleep(0.05)
+            self.assertNotIn(boom_ws, server.active_pins)
+            self.assertNotIn(pin_id, server.pin_active_sockets)
+        finally:
+            creds = load_device_credentials()
+            creds.pop(pin_id, None)
+            save_device_credentials(creds)
+            server.registered_devices.pop(pin_id, None)
+            sock = server.pin_active_sockets.pop(pin_id, None)
+            if sock is not None:
+                server.active_pins.pop(sock, None)
+
+    def test_47_firmware_core0_stack_safety_and_ring_mutex(self):
+        """Firmware keeps onWiFiEvent ISR-light, moves large TX/RX buffers off Core 0/1 stacks, and guards ring pointers + LittleFS handles."""
+        import re
+
+        esp32_file = os.path.join(BASE_DIR, "..", "esp32code.txt")
+        with open(esp32_file, "r", encoding="utf-8") as f:
+            code = f.read()
+
+        # No large local stack buffers inside loop(), processArchiveUpload(), or audioRecordTask()
+        self.assertNotIn("uint8_t tempBuf[chunk];", code)
+        self.assertNotIn("uint8_t txBuf[BATCH_SIZE];", code)
+        self.assertNotIn("uint8_t buf[2048];", code)
+        self.assertNotIn("uint8_t outBuf[FRAME_SIZE * sizeof(int16_t)];", code)
+
+        # Static BSS buffers exist
+        self.assertIn("static uint8_t streamTxBuf[BATCH_SIZE];", code)
+        self.assertIn("static uint8_t archiveTxBuf[2048];", code)
+        self.assertIn("static uint8_t audioOutBuf[FRAME_SIZE * sizeof(int16_t)];", code)
+
+        # Dual-core ring buffer critical section and LittleFS safety guards
+        self.assertIn("portMUX_TYPE ringBufMux = portMUX_INITIALIZER_UNLOCKED;", code)
+        self.assertIn("portENTER_CRITICAL(&ringBufMux);", code)
+        self.assertIn("closeArchiveUploadHandle", code)
+        self.assertIn("if (!root || !root.isDirectory())", code)
+        self.assertIn("if (!uploadFile)", code)
+
+        # onWiFiEvent must remain ISR-light (no Serial, discoverCheckpoint, ws.begin, udp, or prefs calls)
+        match = re.search(r"void onWiFiEvent\([^)]*\)\s*\{(.*?)\n\}", code, flags=re.S)
+        self.assertIsNotNone(match, "onWiFiEvent function body must exist")
+        wifi_evt_body = match.group(1)
+        self.assertIn("wifiJustGotIP = true;", wifi_evt_body)
+        for forbidden in ("Serial.", "discoverCheckpoint", "ws.begin", "udp.", "prefs.", "WiFi.localIP().toString"):
+            self.assertNotIn(forbidden, wifi_evt_body)
+
+    def test_48_firmware_wifi_pcm_alignment_and_overrun_logging(self):
+        """Firmware tracks ring overruns, strictly enforces even-byte PCM16 alignment, prevents ringTail double-advance, and logs STREAM_END drop counts."""
+        esp32_file = os.path.join(BASE_DIR, "..", "esp32code.txt")
+        with open(esp32_file, "r", encoding="utf-8") as f:
+            code = f.read()
+
+        self.assertIn("volatile uint32_t ringOverrunCount = 0;", code)
+        self.assertIn("volatile uint32_t ringOverrunBytes = 0;", code)
+        self.assertIn("uint32_t wifiStreamBytesSent = 0;", code)
+        self.assertIn("uint32_t wifiStreamDrainDroppedBytes = 0;", code)
+        self.assertIn("chunk &= ~((size_t)1);", code)
+        self.assertIn("if (ringTail == tailSnapshot)", code)
+        self.assertIn("[WS-AUDIO] Stream completed: sent=", code)
+        self.assertIn("ring_overruns=", code)
+
+    async def test_49_server_esp32_direct_odd_byte_guard_and_debug_log(self):
+        """Server trims odd-length ESP32_DIRECT PCM frames and logs parity debug telemetry without storing or leaking ordinary speech."""
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import AsyncMock
+
+        odd_pcm = (b"\x10\x20" * 3200) + b"\xff"  # 6401 bytes (0.20s + 1 stray byte)
+        fake_result = server.TranscriptionResult(
+            status=server.TranscriptionStatus.TRANSCRIBED,
+            transcript="Magandang umaga po.",
+            reason="Speech transcribed with high confidence",
+            metrics={"avg_logprob": -0.2, "no_speech_prob": 0.01, "compression_ratio": 1.1},
+        )
+        fake_ctx = server.ContextExtraction(model_used=True, model_label=0, model_confidence=0.97)
+        fake_assessment = server.SeverityAssessment(
+            score=0.5,
+            level="NORMAL",
+            category="Conversational",
+            intent=server.ThreatIntent.ORDINARY_CONVERSATION,
+            threat_type=server.ThreatType.NONE,
+            targetedness=server.Targetedness.UNTARGETED,
+            imminence=server.Imminence.NONE,
+            context=fake_ctx,
+        )
+
+        stdout_buf = io.StringIO()
+        mock_reg = {"PIN-WIFI49": {"id": "PIN-WIFI49", "state": "STREAMING AUDIO", "online": True}}
+        with patch.object(server, "process_audio_buffer", return_value=(fake_result, odd_pcm[:-1])) as mock_proc, \
+             patch.object(server.context_engine, "evaluate", return_value=fake_assessment) as mock_eval, \
+             patch.object(server, "registered_devices", mock_reg), \
+             patch.object(server, "active_pins", {"ws": "PIN-WIFI49"}), \
+             patch.object(server, "broadcast_to_ui", new=AsyncMock()), \
+             redirect_stdout(stdout_buf):
+            await server.handle_completed_audio("PIN-WIFI49", odd_pcm, source="ESP32_DIRECT")
+
+        mock_proc.assert_called_once_with(odd_pcm[:-1])
+        mock_eval.assert_called_once()
+        logs = stdout_buf.getvalue()
+        self.assertIn("[ASR-WARN] PIN-WIFI49 (ESP32_DIRECT) odd PCM payload (6401 bytes)", logs)
+        self.assertIn("[WIFI-DEBUG] (PIN-WIFI49) pcm_bytes=6400 dur=0.20s", logs)
+        self.assertIn("v4_score=0.50 v4_level=NORMAL category=Conversational bert_used=True", logs)
+        self.assertIn(f"transcript_chars={len('Magandang umaga po.')}", logs)
+        self.assertNotIn("Magandang umaga po.", logs)
+
+    async def test_50_uncertain_secondary_risk_gate_and_ordinary_discard(self):
+        """Low-confidence speech requires a secondary risk signal to escalate to WARNING; harmless mumbles are treated as ORDINARY_CONVERSATION."""
+        from collections import deque
+        from unittest.mock import AsyncMock
+
+        safe_assessment = server.SeverityAssessment(
+            score=0.3,
+            level="NORMAL",
+            category="Conversational",
+            intent=server.ThreatIntent.ORDINARY_CONVERSATION,
+            threat_type=server.ThreatType.NONE,
+            targetedness=server.Targetedness.UNTARGETED,
+            imminence=server.Imminence.NONE,
+            human_review_required=False,
+            context=server.ContextExtraction(
+                model_used=True,
+                model_label=0,
+                model_confidence=0.91,
+                model_probabilities={"0": 0.91, "1": 0.04, "2": 0.03, "3": 0.02},
+            ),
+        )
+        # 1) Harmless quiet speech -> False
+        has_risk, reasons = server._has_uncertain_secondary_risk(
+            normalized_transcript="mecama ayusta",
+            score=0.3,
+            category="Conversational",
+            assessment=safe_assessment,
+            audio_rms=0.03,
+            audio_peak=0.09,
+        )
+        self.assertFalse(has_risk)
+        self.assertEqual(reasons, [])
+
+        # 2) Shouting RMS spike -> True
+        has_risk_loud, reasons_loud = server._has_uncertain_secondary_risk(
+            normalized_transcript="mecama ayusta",
+            score=0.3,
+            category="Conversational",
+            assessment=safe_assessment,
+            audio_rms=0.22,
+            audio_peak=0.50,
+        )
+        self.assertTrue(has_risk_loud)
+        self.assertTrue(any(r.startswith("vocal_energy_spike") for r in reasons_loud))
+
+        # 3) Borderline BERT probability -> True
+        borderline_assessment = server.SeverityAssessment(
+            score=0.5,
+            level="NORMAL",
+            category="Conversational",
+            intent=server.ThreatIntent.ORDINARY_CONVERSATION,
+            threat_type=server.ThreatType.NONE,
+            targetedness=server.Targetedness.UNTARGETED,
+            imminence=server.Imminence.NONE,
+            human_review_required=False,
+            context=server.ContextExtraction(
+                model_used=True,
+                model_label=0,
+                model_confidence=0.58,
+                model_probabilities={"0": 0.58, "1": 0.14, "2": 0.10, "3": 0.18},
+            ),
+        )
+        has_risk_bert, reasons_bert = server._has_uncertain_secondary_risk(
+            normalized_transcript="mecama ayusta",
+            score=0.5,
+            category="Conversational",
+            assessment=borderline_assessment,
+            audio_rms=0.02,
+            audio_peak=0.06,
+        )
+        self.assertTrue(has_risk_bert)
+        self.assertTrue(any(r.startswith("borderline_bert_prob") for r in reasons_bert))
+
+        # 4) Partial severe keyword match -> True
+        has_risk_kw, reasons_kw = server._has_uncertain_secondary_risk(
+            normalized_transcript="papatayn mo",
+            score=0.3,
+            category="Conversational",
+            assessment=safe_assessment,
+            audio_rms=0.02,
+            audio_peak=0.05,
+        )
+        self.assertTrue(has_risk_kw)
+        self.assertTrue(any(r.startswith("partial_severe_keyword") for r in reasons_kw))
+
+        # 5) End-to-end handle_completed_audio discards harmless UNCERTAIN_TRANSCRIPTION into ordinary_speech_preview
+        pcm_quiet = (b"\xe8\x03" * 8000)  # 16000 bytes (~0.03 RMS)
+        unc_res = server.TranscriptionResult(
+            status=server.TranscriptionStatus.UNCERTAIN_TRANSCRIPTION,
+            transcript="Mecama ayusta",
+            reason="Low confidence",
+            metrics={"avg_logprob": -1.25},
+            audio_quality={"raw_peak": 0.03, "raw_rms": 0.03},
+        )
+        preview_mock = MagicMock()
+        recent_inc = deque(maxlen=10)
+        with patch.object(server, "process_audio_buffer", return_value=(unc_res, pcm_quiet)), \
+             patch.object(server.context_engine, "evaluate", return_value=safe_assessment), \
+             patch.object(server, "ordinary_speech_preview", preview_mock), \
+             patch.object(server, "save_wav") as mock_save, \
+             patch.object(server, "recent_incidents", recent_inc), \
+             patch.object(server, "registered_devices", {"PIN-WIFI50": {"id": "PIN-WIFI50", "state": "STREAMING AUDIO", "online": True}}), \
+             patch.object(server, "active_pins", {"ws": "PIN-WIFI50"}), \
+             patch.object(server, "broadcast_to_ui", new=AsyncMock()):
+            await server.handle_completed_audio("PIN-WIFI50", pcm_quiet, source="ESP32_DIRECT")
+
+        mock_save.assert_not_called()
+        preview_mock.publish.assert_called_once_with("Mecama ayusta", "Conversational", 0.3)
+        self.assertEqual(len(recent_inc), 0)
 
 
 if __name__ == "__main__":

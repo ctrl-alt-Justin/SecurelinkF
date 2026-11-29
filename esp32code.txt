@@ -59,7 +59,7 @@ String wifi_ssid = "SLTYMTBLLS";
 String wifi_pass = "9945SUmaxx!";
 String wifi_ssid2 = "";
 String wifi_pass2 = "";
-String server_host = "10.28.20.28";
+String server_host = "";
 int server_port = 8080;
 const char* WS_PATH_PRIMARY = "/";
 
@@ -105,20 +105,30 @@ WiFiUDP udp;
 WebSocketsClient ws;
 
 // --- NETWORK STATE ---
-String cachedServerIP = "10.28.20.28";
+String cachedServerIP = "";
 bool hasActiveStream = false;
 bool hasPendingWsConnect = false;
 unsigned long wsConnectStartedAt = 0;
+int wsConsecutiveDisconnects = 0;
+const int WS_MAX_CONSECUTIVE_DISCONNECTS = 3;
+unsigned long wsDisconnectedSinceMs = 0;
+unsigned long lastServerPongMs = 0;
+int wsSendFailStreak = 0;
+int wsWatchdogTrips = 0;
+const unsigned long WS_RECOVERY_WATCHDOG_MS = 20000;
+const unsigned long WS_PONG_TIMEOUT_MS = 15000;
+const int WS_MAX_SEND_FAILS = 3;
 bool wifiConnectInProgress = false;
 unsigned long wifiConnectStartedAt = 0;
 int wifiFailStreak = 0;
 bool needImmediateHeartbeat = false;
 static volatile bool triggerWsConnect = false;
 
-// Forward declaration of WebSocket event handler
+// Forward declaration of WebSocket event handler and helpers
 void onWebSocketEvent(WStype_t type, uint8_t * payload, size_t length);
 void captureIncidentSnapshot();
 void syncNtpTime();
+void closeArchiveUploadHandle(const char* reason = nullptr);
 
 // Robust JSON field extraction utility that preserves whitespace and handles escape sequences
 String extractJsonField(const String& json, const String& key) {
@@ -406,7 +416,8 @@ void connectWebSocket(const String& host, int port) {
         Serial.printf("[WS] Connecting via WS to %s:%d%s [token=%s]\n", cleanHost.c_str(), targetPort, WS_PATH_PRIMARY, pin_device_token.length() > 0 ? "AUTHENTICATED" : "NONE");
         ws.begin(cleanHost.c_str(), targetPort, wsPath.c_str());
     }
-    ws.setReconnectInterval(5000);
+    ws.setReconnectInterval(2000);
+    ws.enableHeartbeat(10000, 3000, 2);
     ws.onEvent(onWebSocketEvent);
     hasPendingWsConnect = true;
     wsConnectStartedAt = millis();
@@ -429,25 +440,30 @@ bool isCompleteJsonObject(const String& str) { return false; }
 static volatile uint8_t lastWifiDisconnectReason = 0;
 static volatile bool wifiStaConnected = false;
 static volatile bool wifiGotIp = false;
+static volatile bool wifiJustConnected = false;
+static volatile bool wifiJustGotIP = false;
+static volatile bool wifiJustDisconnected = false;
 
 void onWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
     if (event == ARDUINO_EVENT_WIFI_STA_CONNECTED) {
         wifiStaConnected = true;
-        Serial.println("[WIFI-EVT] Associated with AP. Awaiting DHCP IP lease...");
+        wifiJustConnected = true;
     } else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
         wifiGotIp = true;
         wifiStaConnected = true;
         wifiConnected = true;
         lastWifiDisconnectReason = 0;
-        Serial.printf("[WIFI-EVT] Got IP: %s\n", WiFi.localIP().toString().c_str());
+        triggerWsConnect = true;
+        wifiJustGotIP = true;
     } else if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
         wifiStaConnected = false;
         wifiGotIp = false;
         wifiConnected = false;
+        triggerWsConnect = false;
         serverAuthenticated = false;
         websocketConnected = false;
         lastWifiDisconnectReason = info.wifi_sta_disconnected.reason;
-        Serial.printf("[WIFI-EVT] Disconnected! Reason code: %d\n", lastWifiDisconnectReason);
+        wifiJustDisconnected = true;
     }
 }
 
@@ -469,6 +485,7 @@ WifiConnectResult connectToWifi(const String& targetSsid, const String& targetPa
     WiFi.disconnect(true);
     vTaskDelay(pdMS_TO_TICKS(150));
     WiFi.mode(WIFI_STA);
+    WiFi.setSleep(false);
 
     unsigned long perAttemptTimeout = timeoutMs / maxRetries;
     if (perAttemptTimeout < 10000) perAttemptTimeout = 10000;
@@ -548,13 +565,30 @@ bool sendBleChunk(const uint8_t* data, size_t len) {
 static constexpr size_t PSRAM_RING_BUFFER_SIZE = 128000;
 static constexpr size_t SRAM_RING_BUFFER_SIZE = 32000;
 static constexpr size_t PRE_ROLL_BYTES = 32000;    // 1000ms pre-roll headroom (50 frames / 10 batches)
+static constexpr size_t WIFI_PRE_ROLL_BYTES = 12800; // 400ms pre-roll (20 frames / 4 batches) within 300-500ms target
+static_assert((WIFI_PRE_ROLL_BYTES % sizeof(int16_t)) == 0, "WIFI_PRE_ROLL_BYTES must stay 2-byte aligned");
 static constexpr size_t BATCH_SIZE = FRAME_SIZE * sizeof(int16_t) * 5; // 3200 bytes (100ms per transmission)
+static_assert((BATCH_SIZE % sizeof(int16_t)) == 0, "BATCH_SIZE must stay 2-byte aligned");
 
 uint8_t* audioRingBuffer = nullptr;
 size_t audioRingCapacity = PSRAM_RING_BUFFER_SIZE;
 size_t audioPreRollBytes = PRE_ROLL_BYTES;
 volatile size_t ringHead = 0;
 volatile size_t ringTail = 0;
+volatile uint32_t ringOverrunCount = 0;
+volatile uint32_t ringOverrunBytes = 0;
+uint32_t wifiStreamBytesSent = 0;
+uint32_t wifiStreamDrainDroppedBytes = 0;
+portMUX_TYPE ringBufMux = portMUX_INITIALIZER_UNLOCKED;
+static uint8_t streamTxBuf[BATCH_SIZE];
+static uint8_t archiveTxBuf[2048];
+static uint8_t audioOutBuf[FRAME_SIZE * sizeof(int16_t)];
+
+void resetRingTailToPreRoll() {
+    portENTER_CRITICAL(&ringBufMux);
+    ringTail = (ringHead + audioRingCapacity - audioPreRollBytes) % audioRingCapacity;
+    portEXIT_CRITICAL(&ringBufMux);
+}
 volatile bool isStreaming = false;
 volatile bool speechArmed = false;
 volatile int32_t ambientFloor = 60;
@@ -572,8 +606,10 @@ volatile uint32_t audioFramesCaptured = 0;
 volatile int32_t lastFramePeak = 0;
 
 unsigned long lastSpeechTime = 0;
-unsigned long SILENCE_TIMEOUT = 1400; // 1.4s silence timeout: returns to Standby promptly when speaker finishes sentence
-const unsigned long WS_CONNECT_TIMEOUT_MS = 25000;
+unsigned long SILENCE_TIMEOUT = 1400; // 1.4s silence timeout for USB/offline
+const unsigned long WIFI_TAIL_PAD_MS = 280; // 280ms post-VAD tail padding before STREAM_END (250-300ms target)
+const unsigned long WIFI_SILENCE_TIMEOUT_MS = WIFI_TAIL_PAD_MS;
+const unsigned long WS_CONNECT_TIMEOUT_MS = 2000;
 const unsigned long WIFI_CONNECT_TIMEOUT_MS = 8000;
 
 // VAD SENSITIVITY & CONTINUITY TUNING:
@@ -861,11 +897,21 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
     switch (type) {
         case WStype_CONNECTED:
             websocketConnected = true;
+            wsConsecutiveDisconnects = 0;
+            wsDisconnectedSinceMs = 0;
+            wsWatchdogTrips = 0;
+            wsSendFailStreak = 0;
+            lastServerPongMs = millis();
             serverAuthenticated = false; // Transport connected, but authentication handshake pending!
             hasActiveStream = false; // Standby connection ready! Audio streaming begins only when voice is detected
             hasPendingWsConnect = false;
             isStreaming = false; // Always clear stale streaming state on connect
-            ringTail = (ringHead + audioRingCapacity - audioPreRollBytes) % audioRingCapacity;
+            if (cachedServerIP.length() > 0 && cachedServerIP != server_host) {
+                server_host = cachedServerIP;
+                prefs.putString("server", cachedServerIP);
+                Serial.printf("[CFG] Cached connected server IP in NVS: %s\n", cachedServerIP.c_str());
+            }
+            resetRingTailToPreRoll();
             needImmediateHeartbeat = false; // Heartbeats sent only after authentication handshake succeeds
             Serial.println("[WS] Connected to Central System. Sending authentication handshake...");
             if (pin_device_token.length() > 0) {
@@ -883,7 +929,9 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
             break;
         case WStype_TEXT:
             if (length > 0) {
+                lastServerPongMs = millis();
                 String msg = String((char*)payload);
+                String msgType = extractJsonField(msg, "type");
                 if (msg == "TRIGGER:DANGER" || msg == "CMD:CAPTURE_SNAPSHOT") {
                     Serial.println("[CAM] Speech evaluated as DANGER! Capturing camera snapshot...");
                     captureIncidentSnapshot();
@@ -954,7 +1002,7 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
                     delay(500);
                     Serial.println("[SYS] Rebooting into Setup Portal...");
                     ESP.restart();
-                } else if (msg.indexOf("\"type\":\"pairing_success\"") >= 0) {
+                } else if (msgType == "pairing_success") {
                     String newToken = extractJsonField(msg, "device_token");
                     if (newToken.length() > 0) {
                         prefs.putString("token", newToken);
@@ -967,9 +1015,9 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
                         Serial.printf("[WS-AUTH] Live WebSocket Pairing Succeeded for %s! Token saved.\n", pin_device_id.c_str());
                         deferBleText("{\"type\":\"pairing_success\",\"device_id\":\"" + pin_device_id + "\"}");
                     }
-                } else if (msg.indexOf("\"type\":\"auth_ok\"") >= 0) {
+                } else if (msgType == "auth_ok") {
                     String authDevId = extractJsonField(msg, "device_id");
-                    if (authDevId.length() == 0 || authDevId == pin_device_id) {
+                    if (authDevId.length() == 0 || authDevId.equalsIgnoreCase(pin_device_id)) {
                         serverAuthenticated = true;
                         isDevicePaired = true;
                         hasStoredCredentials = true;
@@ -979,7 +1027,7 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
                     } else {
                         Serial.printf("[WS-AUTH] Rejected auth_ok for mismatched device_id: %s (expected %s)\n", authDevId.c_str(), pin_device_id.c_str());
                     }
-                } else if (msg.indexOf("\"type\":\"auth_challenge\"") >= 0) {
+                } else if (msgType == "auth_challenge") {
                     if (pin_device_token.length() > 0) {
                         String authPayload = "{\"type\":\"auth\",\"device_id\":\"" + pin_device_id + "\",\"token\":\"" + pin_device_token + "\"}";
                         ws.sendTXT(authPayload);
@@ -992,7 +1040,7 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
                             Serial.println("[WS-AUTH] Responded to auth challenge with pending pairing code.");
                         }
                     }
-                } else if (msg.indexOf("\"type\":\"auth_error\"") >= 0 || msg.indexOf("\"ERR_AUTH_FAILED\"") >= 0) {
+                } else if (msgType == "auth_error" || extractJsonField(msg, "code") == "ERR_AUTH_FAILED" || msg.indexOf("ERR_AUTH_FAILED") >= 0) {
                     Serial.println("[WS-AUTH] WebSocket Authentication Rejected by Central System! Invalid or revoked token.");
                     serverAuthenticated = false;
                     hasStoredCredentials = false;
@@ -1010,10 +1058,26 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
             hasActiveStream = false;
             hasPendingWsConnect = false;
             isStreaming = false; // Always clear streaming state on disconnect
-            isUploadingArchive = false;
-            ringTail = (ringHead + audioRingCapacity - audioPreRollBytes) % audioRingCapacity;
-            if (uploadFile) uploadFile.close();
+            closeArchiveUploadHandle();
+            resetRingTailToPreRoll();
+            wsSendFailStreak = 0;
             Serial.println("[WS] Disconnected");
+            if (!usbAuthenticated) {
+                if (wsDisconnectedSinceMs == 0) {
+                    wsDisconnectedSinceMs = millis();
+                }
+                wsConsecutiveDisconnects++;
+                if (wsConsecutiveDisconnects >= WS_MAX_CONSECUTIVE_DISCONNECTS) {
+                    Serial.printf("[WS] %d consecutive disconnects without connecting; clearing stale server IP and NVS server host for UDP 8888 discovery.\n", wsConsecutiveDisconnects);
+                    wsConsecutiveDisconnects = 0;
+                    cachedServerIP = "";
+                    server_host = "";
+                    prefs.remove("server");
+                    prefs.remove("server_ip");
+                    prefs.remove("server_host");
+                    ws.disconnect();
+                }
+            }
             break;
         default:
             break;
@@ -1056,7 +1120,7 @@ void loadPreferences() {
     wifi_pass = prefs.getString("pass", "9945SUmaxx!");
     wifi_ssid2 = prefs.getString("ssid2", "");
     wifi_pass2 = prefs.getString("pass2", "");
-    server_host = prefs.getString("server", "10.28.20.28");
+    server_host = prefs.getString("server", "");
     server_port = prefs.getInt("port", 8080);
     pin_device_token = prefs.getString("token", "");
     hasStoredCredentials = (pin_device_token.length() > 0);
@@ -1305,6 +1369,7 @@ void discoverCheckpoint() {
         wifiConnectInProgress = true;
         wifiConnectStartedAt = millis();
         WiFi.mode(WIFI_STA);
+        WiFi.setSleep(false);
         WiFi.begin(wifi_ssid.c_str(), wifi_pass.c_str());
         Serial.printf("[WIFI] Connecting to %s...\n", wifi_ssid.c_str());
         return;
@@ -1320,16 +1385,16 @@ void discoverCheckpoint() {
     udp.print("SECURELINK_PIN_V1");
     udp.endPacket();
 
-    // Give server up to 800ms to respond over Wi-Fi (50ms was too fast)
+    // Give server up to 700ms to respond over Wi-Fi with minimal polling delay
     unsigned long waitStart = millis();
-    while (millis() - waitStart < 800) {
+    while (millis() - waitStart < 700) {
         if (udp.parsePacket()) {
             cachedServerIP = udp.remoteIP().toString();
             Serial.printf("[UDP] Found Checkpoint Server at: %s\n", cachedServerIP.c_str());
             connectWebSocket(cachedServerIP, server_port);
             break;
         }
-        delay(20);
+        delay(10);
     }
     udp.stop();
 }
@@ -1340,8 +1405,15 @@ void enforceFreeSpace() {
     
     while ((LittleFS.totalBytes() - LittleFS.usedBytes()) < 400000) {
         File root = LittleFS.open("/");
+        if (!root || !root.isDirectory()) {
+            if (root) root.close();
+            break;
+        }
         File file = root.openNextFile();
-        if (!file) break;
+        if (!file) {
+            root.close();
+            break;
+        }
         
         String oldestFile = "";
         unsigned long oldestTime = 0xFFFFFFFF;
@@ -1354,10 +1426,12 @@ void enforceFreeSpace() {
                 unsigned long t = name.substring(start, end).toInt();
                 if (t < oldestTime) {
                     oldestTime = t;
-                    oldestFile = "/" + name;
+                    oldestFile = name.startsWith("/") ? name : ("/" + name);
                 }
             }
-            file = root.openNextFile();
+            File nextFile = root.openNextFile();
+            file.close();
+            file = nextFile;
         }
         root.close();
 
@@ -1371,47 +1445,88 @@ void enforceFreeSpace() {
     }
 }
 
+void closeArchiveUploadHandle(const char* reason) {
+    if (uploadFile) {
+        uploadFile.close();
+    }
+    if (isUploadingArchive && reason != nullptr) {
+        Serial.printf("%s (%s)\n", reason, uploadFilePath.c_str());
+    }
+    isUploadingArchive = false;
+    uploadFilePath = "";
+}
+
 void processArchiveUpload() {
-    // Only upload offline recordings when connected to WebSocket, idle (not actively streaming live speech), and flash is ready
-    if (!ws.isConnected() || isStreaming || isOfflineRecording || !fsReady) return;
+    // Yield immediately whenever live VAD speech or streaming is active so archives never starve live audio
+    if (speechArmed || isStreaming || hasActiveStream) {
+        if (isUploadingArchive) {
+            closeArchiveUploadHandle("[INC] Yielded archive upload to live VAD speech");
+        }
+        return;
+    }
+    // Only upload offline recordings when authenticated on Wi-Fi, idle (no live VAD/speech/stream), and flash is ready
+    if (!ws.isConnected() || !serverAuthenticated || usbAuthenticated || isStreaming || speechArmed || hasActiveStream || isOfflineRecording || !fsReady) return;
 
     if (!isUploadingArchive) {
+        if (lastSpeechTime > 0 && (millis() - lastSpeechTime < 3000)) return;
         File root = LittleFS.open("/");
+        if (!root || !root.isDirectory()) {
+            if (root) root.close();
+            return;
+        }
         File file = root.openNextFile();
         while (file) {
             String name = String(file.name());
             if (name.endsWith(".pcm")) {
-                uploadFilePath = "/" + name;
-                uploadFile = LittleFS.open(uploadFilePath, FILE_READ);
-                isUploadingArchive = true;
-                ws.sendTXT("ARCHIVE_START:" + uploadFilePath);
-                Serial.printf("[INC] Syncing stored incident: %s\n", uploadFilePath.c_str());
+                uploadFilePath = name.startsWith("/") ? name : ("/" + name);
                 file.close();
-                root.close();
-                return;
+                uploadFile = LittleFS.open(uploadFilePath, FILE_READ);
+                if (uploadFile) {
+                    isUploadingArchive = true;
+                    ws.sendTXT("ARCHIVE_START:" + uploadFilePath);
+                    Serial.printf("[INC] Syncing stored incident: %s\n", uploadFilePath.c_str());
+                    root.close();
+                    return;
+                }
+                break;
             }
-            file = root.openNextFile();
+            File nextFile = root.openNextFile();
+            file.close();
+            file = nextFile;
         }
         root.close();
         return; 
     }
 
+    if (!uploadFile) {
+        closeArchiveUploadHandle();
+        return;
+    }
+
     static unsigned long lastArchiveChunkMs = 0;
-    if (millis() - lastArchiveChunkMs < 40) return; // 40ms timer pace = 51.2 KB/s (safely below server 80 KB/s rate limit)
+    if (millis() - lastArchiveChunkMs < 40) return; // 40ms timer pace = 51.2 KB/s (safely below server rate limit)
 
     if (uploadFile.available()) {
-        uint8_t buf[2048];
-        size_t bytesRead = uploadFile.read(buf, sizeof(buf));
-        if (bytesRead > 0) {
-            ws.sendBIN(buf, bytesRead);
-            lastArchiveChunkMs = millis();
+        size_t bytesRead = uploadFile.read(archiveTxBuf, sizeof(archiveTxBuf));
+        if (bytesRead > 0 && bytesRead <= sizeof(archiveTxBuf) && ws.isConnected() && serverAuthenticated) {
+            if (ws.sendBIN(archiveTxBuf, bytesRead)) {
+                lastArchiveChunkMs = millis();
+            } else {
+                closeArchiveUploadHandle();
+            }
+        } else if (bytesRead > 0) {
+            closeArchiveUploadHandle();
         }
     } else {
-        uploadFile.close();
-        LittleFS.remove(uploadFilePath);
-        ws.sendTXT("ARCHIVE_END:" + uploadFilePath);
-        Serial.printf("[INC] Sync complete. Deleted: %s\n", uploadFilePath.c_str());
-        isUploadingArchive = false;
+        String finishedPath = uploadFilePath;
+        closeArchiveUploadHandle();
+        if (finishedPath.length() > 0) {
+            LittleFS.remove(finishedPath);
+            if (ws.isConnected() && serverAuthenticated) {
+                ws.sendTXT("ARCHIVE_END:" + finishedPath);
+            }
+            Serial.printf("[INC] Sync complete. Deleted: %s\n", finishedPath.c_str());
+        }
         lastArchiveChunkMs = 0;
     }
 }
@@ -1582,19 +1697,20 @@ void audioRecordTask(void* pvParameters) {
 
         // 3. Format clean 16-bit PCM for transmission
         // Passing full natural dynamic range directly preserves vocal warmth and eliminates raspy distortion
-        uint8_t outBuf[FRAME_SIZE * sizeof(int16_t)];
         for (int i = 0; i < FRAME_SIZE; i++) {
             int16_t sample = audioBuffer[i];
-            outBuf[i * 2] = sample & 0xFF;
-            outBuf[i * 2 + 1] = (sample >> 8) & 0xFF;
+            audioOutBuf[i * 2] = sample & 0xFF;
+            audioOutBuf[i * 2 + 1] = (sample >> 8) & 0xFF;
         }
 
-        // 4. Lock-free append to PSRAM Ring Buffer
+        // 4. Synchronized append to PSRAM Ring Buffer
         if (audioRingBuffer != nullptr) {
-            for (size_t i = 0; i < sizeof(outBuf); i++) {
-                audioRingBuffer[(ringHead + i) % audioRingCapacity] = outBuf[i];
+            portENTER_CRITICAL(&ringBufMux);
+            size_t writeHead = ringHead;
+            for (size_t i = 0; i < sizeof(audioOutBuf); i++) {
+                audioRingBuffer[(writeHead + i) % audioRingCapacity] = audioOutBuf[i];
             }
-            ringHead = (ringHead + sizeof(outBuf)) % audioRingCapacity;
+            ringHead = (writeHead + sizeof(audioOutBuf)) % audioRingCapacity;
 
             // When NOT streaming, keep ringTail floating exactly PRE_ROLL_BYTES behind ringHead
             if (!isStreaming) {
@@ -1605,8 +1721,11 @@ void audioRecordTask(void* pvParameters) {
                 size_t used = (ringHead + audioRingCapacity - ringTail) % audioRingCapacity;
                 if (used >= audioRingCapacity - (BATCH_SIZE * 2)) {
                     ringTail = (ringTail + BATCH_SIZE) % audioRingCapacity;
+                    ringOverrunCount++;
+                    ringOverrunBytes += BATCH_SIZE;
                 }
             }
+            portEXIT_CRITICAL(&ringBufMux);
         }
 
         taskYIELD(); // Yield FreeRTOS slice to avoid starving RTOS scheduler and watchdogs
@@ -1646,7 +1765,7 @@ void setup() {
         Serial.printf("[SYS] Ring buffer allocated in PSRAM: %u bytes\n", (unsigned int)audioRingCapacity);
     } else {
         audioRingCapacity = SRAM_RING_BUFFER_SIZE;
-        audioPreRollBytes = min(PRE_ROLL_BYTES, audioRingCapacity - 2 * BATCH_SIZE);
+        audioPreRollBytes = min(PRE_ROLL_BYTES, audioRingCapacity - 2 * BATCH_SIZE) & ~((size_t)1);
         audioRingBuffer = (uint8_t*)malloc(audioRingCapacity);
         if (audioRingBuffer) {
             Serial.printf("[WARN] PSRAM unavailable. Ring buffer allocated in SRAM: %u bytes\n", (unsigned int)audioRingCapacity);
@@ -1685,6 +1804,7 @@ void setup() {
     Serial.println("[USB] Direct USB CDC Mode Active. Awaiting Central System Handshake...");
     WiFi.onEvent(onWiFiEvent);
     WiFi.mode(WIFI_STA);
+    WiFi.setSleep(false);
     String pendingPcode = prefs.getString("pcode_pending", "");
     if (wifi_ssid.length() > 0 && (hasStoredCredentials || pendingPcode.length() == 6)) {
         wifiConnectInProgress = true;
@@ -1745,7 +1865,7 @@ void loop() {
         usbStreamActive = false;
         isStreaming = false;
         streamStartMs = 0;
-        ringTail = (ringHead + audioRingCapacity - audioPreRollBytes) % audioRingCapacity;
+        resetRingTailToPreRoll();
         if (isOfflineRecording) {
             isOfflineRecording = false;
             if (offlineIncidentFile) offlineIncidentFile.close();
@@ -1808,10 +1928,12 @@ void loop() {
         readySnapshotFb = nullptr;
         if (ws.isConnected() && serverAuthenticated) {
             // Wi-Fi Route: WebSocket Text Header + Binary Buffer
-            String header = "SNAP:" + String(fb->len);
-            ws.sendTXT(header);
-            ws.sendBIN(fb->buf, fb->len);
-            Serial.printf("[CAM] Incident snapshot sent to server over Wi-Fi (%d bytes)\n", fb->len);
+            if (fb != nullptr && fb->buf != nullptr && fb->len > 0) {
+                String header = "SNAP:" + String(fb->len);
+                ws.sendTXT(header);
+                ws.sendBIN(fb->buf, fb->len);
+                Serial.printf("[CAM] Incident snapshot sent to server over Wi-Fi (%d bytes)\n", fb->len);
+            }
         } else if (bleClientConnected) {
             // BLE Route: Nordic UART Service sliced to MTU 512
             String header = "SNAP:" + String(fb->len);
@@ -1824,15 +1946,37 @@ void loop() {
         snapshotInProgress = false;
     }
 
+    // Flush deferred Wi-Fi event logs/actions safely from loop() context (never inside onWiFiEvent)
+    if (wifiJustConnected) {
+        wifiJustConnected = false;
+        Serial.println("[WIFI-EVT] Associated with AP. Awaiting DHCP IP lease...");
+    }
+    if (wifiJustGotIP) {
+        wifiJustGotIP = false;
+        WiFi.setSleep(false);
+        triggerWsConnect = true;
+        Serial.printf("[WIFI-EVT] Got IP: %s\n", WiFi.localIP().toString().c_str());
+    }
+    if (wifiJustDisconnected) {
+        wifiJustDisconnected = false;
+        Serial.printf("[WIFI-EVT] Disconnected! Reason code: %d\n", lastWifiDisconnectReason);
+    }
+
     // --- USB-PRIORITY WIRELESS NETWORK MAINTENANCE ---
     if (usbAuthenticated) {
+        triggerWsConnect = false;
+        wsDisconnectedSinceMs = 0;
+        wsWatchdogTrips = 0;
+        wsSendFailStreak = 0;
         if (ws.isConnected() || hasPendingWsConnect) {
             ws.disconnect();
             hasPendingWsConnect = false;
             hasActiveStream = false;
             websocketConnected = false;
             serverAuthenticated = false;
+            wsConsecutiveDisconnects = 0;
         }
+        closeArchiveUploadHandle();
     } else {
         ws.loop();
 
@@ -1841,6 +1985,7 @@ void loop() {
                 wifiConnectInProgress = false;
                 wifiConnected = true;
                 wifiFailStreak = 0;
+                triggerWsConnect = true;
                 WiFi.setSleep(false);
             } else if (millis() - wifiConnectStartedAt > WIFI_CONNECT_TIMEOUT_MS) {
                 wifiConnectInProgress = false;
@@ -1848,16 +1993,78 @@ void loop() {
             }
         }
 
+        if (ws.isConnected() && serverAuthenticated && lastServerPongMs > 0 && (millis() - lastServerPongMs > WS_PONG_TIMEOUT_MS)) {
+            Serial.println("[WS-WATCHDOG] No server PONG/text for >15s; forcing disconnect.");
+            hasActiveStream = false;
+            isStreaming = false;
+            serverAuthenticated = false;
+            websocketConnected = false;
+            streamStartMs = 0;
+            wsSendFailStreak = 0;
+            resetRingTailToPreRoll();
+            ws.disconnect();
+            if (wsDisconnectedSinceMs == 0) wsDisconnectedSinceMs = millis();
+        }
+
         if (hasPendingWsConnect && !ws.isConnected() && (millis() - wsConnectStartedAt > WS_CONNECT_TIMEOUT_MS)) {
             hasPendingWsConnect = false;
             ws.disconnect();
             cachedServerIP = ""; // Fall back to UDP 8888 discovery on next attempt
+            wsConsecutiveDisconnects++;
+            if (wsConsecutiveDisconnects >= WS_MAX_CONSECUTIVE_DISCONNECTS) {
+                wsConsecutiveDisconnects = 0;
+                server_host = "";
+                prefs.remove("server");
+                prefs.remove("server_ip");
+                prefs.remove("server_host");
+            }
             Serial.println("[WS] Connect attempt timed out; cleared cached server IP for UDP discovery.");
         }
 
         static unsigned long lastDiscoverAttemptMs = 0;
+        if (ws.isConnected() && serverAuthenticated) {
+            wsDisconnectedSinceMs = 0;
+            wsWatchdogTrips = 0;
+        } else {
+            if (wsDisconnectedSinceMs == 0) {
+                wsDisconnectedSinceMs = millis();
+            }
+            if ((millis() - wsDisconnectedSinceMs) > WS_RECOVERY_WATCHDOG_MS) {
+                wsDisconnectedSinceMs = millis();
+                wsWatchdogTrips++;
+                Serial.printf("[WS-WATCHDOG] Disconnected >20s (trip #%d); clearing cachedServerIP, resetting Wi-Fi/WS state, and re-running discoverCheckpoint().\n", wsWatchdogTrips);
+                cachedServerIP = "";
+                server_host = "";
+                prefs.remove("server");
+                prefs.remove("server_ip");
+                prefs.remove("server_host");
+                ws.disconnect();
+                hasPendingWsConnect = false;
+                hasActiveStream = false;
+                isStreaming = false;
+                websocketConnected = false;
+                serverAuthenticated = false;
+                wsConsecutiveDisconnects = 0;
+                wsSendFailStreak = 0;
+                triggerWsConnect = false;
+                streamStartMs = 0;
+                resetRingTailToPreRoll();
+                closeArchiveUploadHandle();
+                if (WiFi.status() != WL_CONNECTED || WiFi.localIP() == IPAddress(0, 0, 0, 0) || wsWatchdogTrips >= 2) {
+                    WiFi.disconnect(false);
+                    WiFi.mode(WIFI_STA);
+                    WiFi.setSleep(false);
+                    wifiConnectInProgress = false;
+                    wifiConnected = false;
+                }
+                lastDiscoverAttemptMs = millis();
+                discoverCheckpoint();
+            }
+        }
+
         if (!ws.isConnected() && !hasPendingWsConnect && !wifiConnectInProgress) {
-            if (millis() - lastDiscoverAttemptMs >= 4000) {
+            if (triggerWsConnect || (millis() - lastDiscoverAttemptMs >= 4000)) {
+                triggerWsConnect = false;
                 lastDiscoverAttemptMs = millis();
                 discoverCheckpoint();
             }
@@ -1879,12 +2086,28 @@ void loop() {
                 Serial.flush();
                 Serial.printf("[VAD] Voice triggered! Streaming via USB (Stream #%u).\n", (unsigned int)usbStreamSeq);
             } else if (ws.isConnected() && serverAuthenticated) {
+                if (isUploadingArchive) {
+                    closeArchiveUploadHandle("[INC] Preempted archive upload for live VAD speech");
+                }
                 hasActiveStream = true;
+                wsSendFailStreak = 0;
+                size_t wifiPreRoll = min(WIFI_PRE_ROLL_BYTES, audioRingCapacity - (2 * BATCH_SIZE)) & ~((size_t)1);
+                portENTER_CRITICAL(&ringBufMux);
                 isStreaming = true;
+                ringTail = (ringHead + audioRingCapacity - wifiPreRoll) % audioRingCapacity;
+                ringOverrunCount = 0;
+                ringOverrunBytes = 0;
+                portEXIT_CRITICAL(&ringBufMux);
+                wifiStreamBytesSent = 0;
+                wifiStreamDrainDroppedBytes = 0;
                 WiFi.setSleep(false);
                 streamStartMs = millis();
-                Serial.println("[VAD] Voice triggered! Streaming via Wi-Fi WebSocket.");
+                ws.sendTXT("STREAM_START");
+                ws.loop();
+                Serial.printf("[VAD] Voice triggered! Streaming via Wi-Fi WebSocket (pre-roll=%ums / %uB, tail-pad=%lums).\n",
+                    (unsigned int)(wifiPreRoll / 32), (unsigned int)wifiPreRoll, (unsigned long)WIFI_TAIL_PAD_MS);
             } else if (!usbConnected && !wifiConnectInProgress && fsReady) {
+                closeArchiveUploadHandle();
                 enforceFreeSpace();
                 isOfflineRecording = true;
                 isStreaming = true;
@@ -1898,27 +2121,49 @@ void loop() {
 
     // ACTIVE STREAMING / LOCAL RECORDING ENGINE (USB FRAMED PCM TRANSMISSION)
     if (isStreaming) {
-        size_t available = (ringHead + audioRingCapacity - ringTail) % audioRingCapacity;
+        size_t available = 0;
+        if (audioRingBuffer != nullptr) {
+            portENTER_CRITICAL(&ringBufMux);
+            available = (ringHead + audioRingCapacity - ringTail) % audioRingCapacity;
+            portEXIT_CRITICAL(&ringBufMux);
+        }
 
         bool maxStreamReached = (streamStartMs > 0 && (millis() - streamStartMs > 8000));
-        if ((millis() - lastSpeechTime > SILENCE_TIMEOUT) || maxStreamReached) {
-            // Voice ended or max stream limit reached: drain remaining audio with verified delivery
-            size_t targetHead = ringHead;
-            size_t toDrain = (targetHead + audioRingCapacity - ringTail) % audioRingCapacity;
+        const unsigned long activeSilenceTimeout = (hasActiveStream && !usbStreamActive)
+            ? min(SILENCE_TIMEOUT, WIFI_SILENCE_TIMEOUT_MS)
+            : SILENCE_TIMEOUT;
+        if ((millis() - lastSpeechTime > activeSilenceTimeout) || maxStreamReached) {
+            // Voice ended or max stream limit reached: drain remaining audio safely using static streamTxBuf
+            size_t targetHead = 0;
+            size_t toDrain = 0;
+            if (audioRingBuffer != nullptr) {
+                portENTER_CRITICAL(&ringBufMux);
+                targetHead = ringHead;
+                toDrain = (targetHead + audioRingCapacity - ringTail) % audioRingCapacity;
+                portEXIT_CRITICAL(&ringBufMux);
+            }
             int failedAttempts = 0;
-            while (toDrain >= sizeof(int16_t) && failedAttempts < 5) {
-                if (!usbAuthenticated && !ws.isConnected() && !isOfflineRecording) break;
-                size_t chunk = min((size_t)BATCH_SIZE, toDrain);
-                uint8_t tempBuf[chunk];
-                for (size_t i = 0; i < chunk; i++) {
-                    tempBuf[i] = audioRingBuffer[(ringTail + i) % audioRingCapacity];
+            while (audioRingBuffer != nullptr && toDrain >= sizeof(int16_t) && failedAttempts < 5) {
+                if (!usbAuthenticated && !isOfflineRecording && (!ws.isConnected() || !serverAuthenticated)) break;
+                portENTER_CRITICAL(&ringBufMux);
+                size_t tailSnapshot = ringTail;
+                size_t avail = (ringHead + audioRingCapacity - tailSnapshot) % audioRingCapacity;
+                size_t chunk = min((size_t)BATCH_SIZE, min(toDrain, avail));
+                chunk &= ~((size_t)1); // Strictly enforce 2-byte PCM16 sample alignment
+                if (chunk >= sizeof(int16_t) && chunk <= sizeof(streamTxBuf)) {
+                    for (size_t i = 0; i < chunk; i++) {
+                        streamTxBuf[i] = audioRingBuffer[(tailSnapshot + i) % audioRingCapacity];
+                    }
                 }
+                portEXIT_CRITICAL(&ringBufMux);
+                if (chunk < sizeof(int16_t) || chunk > sizeof(streamTxBuf)) break;
 
                 bool sendOk = false;
                 if (usbStreamActive && usbAuthenticated) {
-                    sendOk = sendUsbAudioChunk(tempBuf, chunk);
+                    sendOk = sendUsbAudioChunk(streamTxBuf, chunk);
                     if (usbStreamInterrupted) return;
                     if (!sendOk && fsReady) {
+                        closeArchiveUploadHandle();
                         if (!isOfflineRecording) {
                             enforceFreeSpace();
                             isOfflineRecording = true;
@@ -1927,24 +2172,39 @@ void loop() {
                             offlineIncidentFile = LittleFS.open(filename, FILE_WRITE);
                         }
                         if (offlineIncidentFile) {
-                            offlineIncidentFile.write(tempBuf, chunk);
+                            offlineIncidentFile.write(streamTxBuf, chunk);
                         }
                     }
                 } else if (hasActiveStream && ws.isConnected() && serverAuthenticated) {
-                    sendOk = ws.sendBIN(tempBuf, chunk);
+                    sendOk = ws.sendBIN(streamTxBuf, chunk);
+                    ws.loop();
                 } else if (isOfflineRecording && offlineIncidentFile) {
-                    sendOk = (offlineIncidentFile.write(tempBuf, chunk) == chunk);
+                    sendOk = (offlineIncidentFile.write(streamTxBuf, chunk) == chunk);
                 }
 
                 if (sendOk) {
-                    ringTail = (ringTail + chunk) % audioRingCapacity;
-                    toDrain -= chunk;
+                    portENTER_CRITICAL(&ringBufMux);
+                    if (ringTail == tailSnapshot) {
+                        ringTail = (tailSnapshot + chunk) % audioRingCapacity;
+                    }
+                    portEXIT_CRITICAL(&ringBufMux);
+                    toDrain = (toDrain > chunk) ? (toDrain - chunk) : 0;
                     failedAttempts = 0;
-                    delay(2);
+                    if (hasActiveStream && !usbStreamActive) {
+                        wifiStreamBytesSent += chunk;
+                        delay(15); // Keep LWIP TX queue healthy and well below server rate limit
+                    } else {
+                        delay(2);
+                    }
                 } else {
                     failedAttempts++;
+                    if (hasActiveStream && !usbStreamActive) ws.loop();
                     delay(5);
                 }
+            }
+
+            if (hasActiveStream && !usbStreamActive && toDrain >= sizeof(int16_t)) {
+                wifiStreamDrainDroppedBytes += toDrain;
             }
 
             if (usbStreamActive && usbAuthenticated) {
@@ -1954,7 +2214,22 @@ void loop() {
             }
             usbStreamActive = false;
             if (hasActiveStream && !isUploadingArchive) {
-                ws.sendTXT("STREAM_END");
+                uint32_t overruns = 0;
+                uint32_t overrunBytes = 0;
+                portENTER_CRITICAL(&ringBufMux);
+                overruns = ringOverrunCount;
+                overrunBytes = ringOverrunBytes;
+                portEXIT_CRITICAL(&ringBufMux);
+                Serial.printf("[WS-AUDIO] Stream completed: sent=%u bytes (%.2fs), ring_overruns=%u (%u bytes dropped), drain_dropped=%u bytes.\n",
+                    (unsigned int)wifiStreamBytesSent,
+                    wifiStreamBytesSent / 32000.0f,
+                    (unsigned int)overruns,
+                    (unsigned int)overrunBytes,
+                    (unsigned int)wifiStreamDrainDroppedBytes);
+                if (ws.isConnected() && serverAuthenticated) {
+                    ws.sendTXT("STREAM_END");
+                    ws.loop();
+                }
                 hasActiveStream = false;
             }
             if (isOfflineRecording) {
@@ -1971,23 +2246,28 @@ void loop() {
             isStreaming = false;
             WiFi.setSleep(false);
             // Float tail back to pre-roll window
-            ringTail = (ringHead + audioRingCapacity - audioPreRollBytes) % audioRingCapacity;
+            resetRingTailToPreRoll();
         } else {
             // Actively draining audio from ringTail to ringHead in steady, verified BATCH_SIZE chunks
-            if (available >= BATCH_SIZE) {
+            if (audioRingBuffer != nullptr && available >= BATCH_SIZE) {
                 static unsigned long lastBatchSentAt = 0;
-                unsigned long paceMs = (available > 16000) ? 5 : 20;
+                unsigned long paceMs = (hasActiveStream && !usbStreamActive)
+                    ? ((available > 16000) ? 20 : 25)
+                    : ((available > 16000) ? 5 : 10);
                 if (millis() - lastBatchSentAt >= paceMs) {
-                    uint8_t txBuf[BATCH_SIZE];
+                    portENTER_CRITICAL(&ringBufMux);
+                    size_t tailSnapshot = ringTail;
                     for (size_t i = 0; i < BATCH_SIZE; i++) {
-                        txBuf[i] = audioRingBuffer[(ringTail + i) % audioRingCapacity];
+                        streamTxBuf[i] = audioRingBuffer[(tailSnapshot + i) % audioRingCapacity];
                     }
+                    portEXIT_CRITICAL(&ringBufMux);
 
                     bool sendOk = false;
                     if (usbStreamActive && usbAuthenticated) {
-                        sendOk = sendUsbAudioChunk(txBuf, BATCH_SIZE);
+                        sendOk = sendUsbAudioChunk(streamTxBuf, BATCH_SIZE);
                         if (usbStreamInterrupted) return;
                         if (!sendOk && fsReady) {
+                            closeArchiveUploadHandle();
                             if (!isOfflineRecording) {
                                 enforceFreeSpace();
                                 isOfflineRecording = true;
@@ -1996,19 +2276,43 @@ void loop() {
                                 offlineIncidentFile = LittleFS.open(filename, FILE_WRITE);
                             }
                             if (offlineIncidentFile) {
-                                offlineIncidentFile.write(txBuf, BATCH_SIZE);
+                                offlineIncidentFile.write(streamTxBuf, BATCH_SIZE);
                             }
                         }
                     } else if (hasActiveStream && ws.isConnected() && serverAuthenticated && !isUploadingArchive) {
-                        sendOk = ws.sendBIN(txBuf, BATCH_SIZE);
+                        sendOk = ws.sendBIN(streamTxBuf, BATCH_SIZE);
+                        ws.loop();
                     } else if (isOfflineRecording && offlineIncidentFile) {
-                        sendOk = (offlineIncidentFile.write(txBuf, BATCH_SIZE) == BATCH_SIZE);
+                        sendOk = (offlineIncidentFile.write(streamTxBuf, BATCH_SIZE) == BATCH_SIZE);
                     }
 
                     if (sendOk) {
-                        ringTail = (ringTail + BATCH_SIZE) % audioRingCapacity;
+                        portENTER_CRITICAL(&ringBufMux);
+                        if (ringTail == tailSnapshot) {
+                            ringTail = (tailSnapshot + BATCH_SIZE) % audioRingCapacity;
+                        }
+                        portEXIT_CRITICAL(&ringBufMux);
+                        if (hasActiveStream && !usbStreamActive) {
+                            wifiStreamBytesSent += BATCH_SIZE;
+                        }
                         lastBatchSentAt = millis();
+                        wsSendFailStreak = 0;
                     } else {
+                        if (hasActiveStream && !usbStreamActive) {
+                            wsSendFailStreak++;
+                            ws.loop();
+                            if (wsSendFailStreak >= WS_MAX_SEND_FAILS || !ws.isConnected() || !serverAuthenticated) {
+                                Serial.printf("[WS-ERR] Aborting stalled Wi-Fi audio stream after %d sendBIN failures; resetting stream state.\n", wsSendFailStreak);
+                                hasActiveStream = false;
+                                isStreaming = false;
+                                streamStartMs = 0;
+                                wsSendFailStreak = 0;
+                                resetRingTailToPreRoll();
+                                if (ws.isConnected()) {
+                                    ws.disconnect();
+                                }
+                            }
+                        }
                         delay(4);
                     }
                 }

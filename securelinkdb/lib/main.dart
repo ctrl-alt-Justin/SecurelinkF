@@ -13,6 +13,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'mobile/securelink_mobile_app.dart';
 import 'ordinary_speech_preview.dart';
+import 'backend_launcher.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -38,272 +39,6 @@ void main() async {
   }
 
   runApp(const SecureLinkApp());
-}
-
-class ServerManager {
-  static Process? _process;
-  static bool isStarting = false;
-  static String statusMessage = 'Checking...';
-  static Map<String, dynamic>? backendInfo;
-  static bool hasUsbConnectRoute = false;
-  static String? backendMismatchError;
-
-  /// Verifies backend identity and USB route support via GET /api/system/info
-  static Future<bool> isAlive() async => await verifyBackendIdentity();
-
-  static Future<bool> verifyBackendIdentity() async {
-    try {
-      final client = HttpClient()..connectionTimeout = const Duration(milliseconds: 1000);
-      final req = await client.getUrl(Uri.parse('http://127.0.0.1:8080/api/system/info'));
-      final res = await req.close();
-      if (res.statusCode == 200) {
-        final body = await res.transform(utf8.decoder).join();
-        final data = jsonDecode(body) as Map<String, dynamic>;
-        backendInfo = data;
-        final routes = (data['usb_routes'] as List?)?.map((e) => e.toString()).toList() ?? [];
-        final hasConnect = routes.contains('/api/usb/connect') && data['usb_endpoints_available'] == true;
-        hasUsbConnectRoute = hasConnect;
-        if (!hasConnect) {
-          backendMismatchError = 'BACKEND VERSION MISMATCH — USB CONNECT ENDPOINT NOT AVAILABLE';
-          return false;
-        }
-        backendMismatchError = null;
-        return true;
-      } else if (res.statusCode == 404) {
-        // Backend running without /api/system/info (stale legacy process)
-        backendInfo = null;
-        hasUsbConnectRoute = false;
-        backendMismatchError = 'BACKEND VERSION MISMATCH — USB CONNECT ENDPOINT NOT AVAILABLE (HTTP 404)';
-        return false;
-      } else {
-        backendInfo = null;
-        hasUsbConnectRoute = false;
-        backendMismatchError = 'UNEXPECTED BACKEND RESPONSE: HTTP ${res.statusCode}';
-        return false;
-      }
-    } catch (_) {
-      backendInfo = null;
-      hasUsbConnectRoute = false;
-      backendMismatchError = null;
-      return false;
-    }
-  }
-
-  /// Checks if port 8080 is reachable at all (via /health or socket)
-  static Future<bool> isPort8080Active() async {
-    try {
-      final client = HttpClient()..connectionTimeout = const Duration(milliseconds: 600);
-      final req = await client.getUrl(Uri.parse('http://127.0.0.1:8080/health'));
-      final res = await req.close();
-      client.close();
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  /// Detects and safely terminates stale SecureLink backend processes on port 8080.
-  /// Never terminates unrelated Python processes or other applications.
-  static Future<bool> cleanupStaleSecurelinkProcess() async {
-    if (!Platform.isWindows) return false;
-    try {
-      // 1. Find PID listening on port 8080
-      final netstatRes = await Process.run('netstat', ['-ano', '-p', 'tcp']);
-      final lines = (netstatRes.stdout as String).split('\n');
-      int? targetPid;
-      for (final line in lines) {
-        if ((line.contains(':8080') || line.contains('127.0.0.1:8080') || line.contains('0.0.0.0:8080')) && line.contains('LISTENING')) {
-          final parts = line.trim().split(RegExp(r'\s+'));
-          if (parts.isNotEmpty) {
-            targetPid = int.tryParse(parts.last);
-            if (targetPid != null && targetPid > 0) break;
-          }
-        }
-      }
-
-      if (targetPid == null) {
-        debugPrint('[SERVER] No process found listening on port 8080.');
-        return false;
-      }
-
-      // 2. Inspect process details to confirm it is SecureLink-owned
-      final wmicRes = await Process.run('powershell', [
-        '-NoProfile',
-        '-Command',
-        "(Get-CimInstance Win32_Process -Filter 'ProcessId = $targetPid').CommandLine"
-      ]);
-      final cmdLine = (wmicRes.stdout as String).toLowerCase();
-      debugPrint('[SERVER] Process on 8080 (PID $targetPid) CommandLine: $cmdLine');
-
-      if (cmdLine.contains('server.py') || cmdLine.contains('securelink')) {
-        debugPrint('[SERVER] Terminating stale SecureLink backend process PID $targetPid...');
-        await Process.run('taskkill', ['/F', '/T', '/PID', '$targetPid']);
-        await Future.delayed(const Duration(milliseconds: 1500));
-        return true;
-      } else {
-        debugPrint('[SERVER] Port 8080 is occupied by an unrelated non-SecureLink process (PID $targetPid)!');
-        backendMismatchError = 'PORT 8080 OCCUPIED BY UNRELATED PROCESS (PID $targetPid)';
-        return false;
-      }
-    } catch (e) {
-      debugPrint('[SERVER] Error during stale process cleanup: $e');
-      return false;
-    }
-  }
-
-  static Future<void> startServerIfNeeded({required VoidCallback onStatusChanged}) async {
-    // 1. Check if backend is already online AND compatible
-    if (await verifyBackendIdentity()) {
-      statusMessage = 'AI Server Online';
-      onStatusChanged();
-      return;
-    }
-
-    // 2. If port 8080 is active but incompatible or stale, attempt cleanup
-    if (await isPort8080Active()) {
-      debugPrint('[SERVER] Incompatible or stale backend detected on port 8080. Cleaning up...');
-      final killed = await cleanupStaleSecurelinkProcess();
-      if (!killed && backendMismatchError != null && backendMismatchError!.contains('UNRELATED PROCESS')) {
-        statusMessage = backendMismatchError!;
-        onStatusChanged();
-        return;
-      }
-    }
-
-    if (isStarting) return;
-    isStarting = true;
-    statusMessage = 'Starting AI Engine...';
-    onStatusChanged();
-
-    try {
-      final target = _findServerTargets();
-      if (target == null) {
-        debugPrint('[SERVER] Could not find server.py or server.exe');
-        isStarting = false;
-        statusMessage = 'Server script not found';
-        onStatusChanged();
-        return;
-      }
-
-      final (executable, args, workDir) = target;
-      debugPrint('[SERVER] Auto-starting AI Server: $executable ${args.join(" ")} in $workDir');
-
-      _process = await Process.start(
-        executable,
-        args,
-        workingDirectory: workDir,
-        mode: ProcessStartMode.normal,
-      );
-
-      _process?.stdout.transform(utf8.decoder).listen((data) {
-        debugPrint('[AI-SERVER] $data');
-      });
-
-      _process?.stderr.transform(utf8.decoder).listen((data) {
-        debugPrint('[AI-SERVER-ERR] $data');
-      });
-
-      _process?.exitCode.then((code) {
-        debugPrint('[SERVER] Process exited with code: $code');
-        _process = null;
-        isStarting = false;
-      });
-
-      // Poll up to 75 seconds for the heavy AI models to finish loading AND verify /api/system/info
-      final stopwatch = Stopwatch()..start();
-      while (stopwatch.elapsedMilliseconds < 75000) {
-        await Future.delayed(const Duration(milliseconds: 1000));
-        final elapsedSec = (stopwatch.elapsedMilliseconds / 1000).round();
-        statusMessage = 'Loading AI Models (${elapsedSec}s)...';
-        onStatusChanged();
-        if (await verifyBackendIdentity()) {
-          debugPrint('[SERVER] AI Server successfully initialized, verified, and online!');
-          isStarting = false;
-          statusMessage = 'AI Server Online';
-          onStatusChanged();
-          return;
-        }
-      }
-    } catch (e) {
-      debugPrint('[SERVER] Error starting AI server: $e');
-    }
-
-    isStarting = false;
-    statusMessage = backendMismatchError ?? 'Awaiting Server (8080)';
-    onStatusChanged();
-  }
-
-  static (String, List<String>, String)? _findServerTargets() {
-    String pythonExe = 'python';
-    if (Platform.isWindows) {
-      final knownPython = r'C:\Users\Admin\AppData\Local\Programs\Python\Python312\python.exe';
-      if (File(knownPython).existsSync()) {
-        pythonExe = knownPython;
-      }
-    }
-
-    // 1. Explicit workspace target (canonical target on usbonly)
-    const canonicalDir = r'D:\Flutter Securelink Dashboard\securelinkdb';
-    if (File('$canonicalDir\\server.py').existsSync()) {
-      return (pythonExe, ['server.py'], canonicalDir);
-    }
-
-    // 2. Check next to current executable (Production build: server.exe or server.py)
-    final exeDir = File(Platform.resolvedExecutable).parent.path;
-    if (File('$exeDir/server.exe').existsSync()) {
-      return ('$exeDir/server.exe', <String>[], exeDir);
-    }
-    if (File('$exeDir/server.py').existsSync()) {
-      return (pythonExe, ['server.py'], exeDir);
-    }
-
-    // 3. Walk up directory tree from executable location (up to 6 levels)
-    var searchDir = Directory(exeDir);
-    for (int i = 0; i < 6; i++) {
-      if (File('${searchDir.path}/server.py').existsSync()) {
-        return (pythonExe, ['server.py'], searchDir.path);
-      }
-      if (File('${searchDir.path}/securelinkdb/server.py').existsSync()) {
-        return (pythonExe, ['server.py'], '${searchDir.path}/securelinkdb');
-      }
-      final parent = searchDir.parent;
-      if (parent.path == searchDir.path) break;
-      searchDir = parent;
-    }
-
-    // 4. Check current working directory & parents
-    final currentDir = Directory.current.path;
-    if (File('$currentDir/server.py').existsSync()) {
-      return (pythonExe, ['server.py'], currentDir);
-    }
-    if (File('$currentDir/securelinkdb/server.py').existsSync()) {
-      return (pythonExe, ['server.py'], '$currentDir/securelinkdb');
-    }
-
-    return null;
-  }
-
-  static void stopServer() {
-    if (_process != null) {
-      final pid = _process!.pid;
-      final proc = _process;
-      _process = null;
-      debugPrint('[SERVER] Stopping background AI server process (PID: $pid)...');
-      if (Platform.isWindows) {
-        try {
-          Process.run('taskkill', ['/F', '/T', '/PID', '$pid']).catchError((_) => ProcessResult(0, 0, '', ''));
-        } catch (_) {
-          try {
-            proc?.kill();
-          } catch (_) {}
-        }
-      } else {
-        try {
-          proc?.kill();
-        } catch (_) {}
-      }
-    }
-  }
 }
 
 class SecureLinkApp extends StatelessWidget {
@@ -1234,6 +969,8 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
 
   bool _showSplashScreen = true;
   double _splashOpacity = 1.0;
+  AppLifecycleListener? _lifecycleListener;
+  bool _isClosing = false;
 
   void _dismissSplashScreen() {
     if (_showSplashScreen && _splashOpacity > 0.0) {
@@ -1255,6 +992,9 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
       windowManager.addListener(this);
       _syncMaximizedState();
     }
+    _lifecycleListener = AppLifecycleListener(
+      onExitRequested: _handleExitRequested,
+    );
     Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() => now = DateTime.now());
     });
@@ -1514,7 +1254,7 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
     _reconnectTimer?.cancel();
     _reconnectTimer = Timer(const Duration(seconds: 4), () async {
       if (!isServerConnected) {
-        if (!await ServerManager.isAlive()) {
+        if (!ServerManager.isStarting && !await ServerManager.isAlive()) {
           await ServerManager.startServerIfNeeded(onStatusChanged: () {
             if (mounted) setState(() {});
           });
@@ -1772,13 +1512,20 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
   }
 
 
+  Future<AppExitResponse> _handleExitRequested() async {
+    await ServerManager.stopServer();
+    return AppExitResponse.exit;
+  }
+
   Future<void> _handleWindowClose() async {
+    if (_isClosing) return;
+    _isClosing = true;
     try {
       if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
         await windowManager.hide();
       }
     } catch (_) {}
-    ServerManager.stopServer();
+    await ServerManager.stopServer();
     try {
       if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
         await windowManager.destroy();
@@ -1792,6 +1539,7 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
 
   @override
   void dispose() {
+    _lifecycleListener?.dispose();
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
       windowManager.removeListener(this);
     }
@@ -1800,7 +1548,7 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
     _reconnectTimer?.cancel();
     _statusAlertTimer?.cancel();
     _tunnelRefreshTimer?.cancel();
-    ServerManager.stopServer();
+    ServerManager.stopServerSync();
     super.dispose();
   }
 
@@ -1873,18 +1621,10 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
                               tab: tab,
                               now: now,
                               refreshing: refreshing,
-                              isServerConnected: isServerConnected,
                               onRefresh: _refresh,
-                              status: currentStatus,
-                              onStatusChanged: (value) {
-                                setState(() => currentStatus = value);
-                              },
                               onOpenPinSetup: _openPinSetupDialog,
-                              hasOnlinePin: liveDevices.any((d) => d.online),
                               cloudTunnelUrl: cloudTunnelUrl,
-                              cloudTunnelState: cloudTunnelState,
                               primaryIp: primaryIp,
-                              onOpenCloudTunnel: _openCloudTunnelDialog,
                               pendingMobileCount: pendingMobileRequests.length,
                               onOpenPairMobile: _openPairMobileDialog,
                             ),
@@ -1940,6 +1680,7 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
           incidents: liveIncidents,
           devices: liveDevices,
           status: currentStatus,
+          onStatusChanged: (value) => setState(() => currentStatus = value),
           isServerConnected: isServerConnected,
           bufferDurationSeconds: bufferDurationSeconds,
           onOpenPinSetup: _openPinSetupDialog,
@@ -2182,8 +1923,8 @@ class _LogoBrand extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('SECURELINK', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, letterSpacing: 1.05)),
-              Text('CAMPUS SENTINEL', style: TextStyle(fontSize: 8, fontWeight: FontWeight.w600, color: Color(0xFF55E2C0), letterSpacing: .7)),
+              Text('SecureLink', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, letterSpacing: 1.05)),
+              Text('SAFETY MONITOR', style: TextStyle(fontSize: 8, fontWeight: FontWeight.w600, color: Color(0xFF55E2C0), letterSpacing: .7)),
             ],
           ),
         ),
@@ -2488,16 +2229,10 @@ class _Header extends StatelessWidget {
   final AppTab tab;
   final DateTime now;
   final bool refreshing;
-  final bool isServerConnected;
   final VoidCallback onRefresh;
-  final DashboardStatus status;
-  final ValueChanged<DashboardStatus> onStatusChanged;
   final VoidCallback onOpenPinSetup;
-  final bool hasOnlinePin;
   final String? cloudTunnelUrl;
-  final String cloudTunnelState;
   final String primaryIp;
-  final VoidCallback? onOpenCloudTunnel;
   final int pendingMobileCount;
   final VoidCallback? onOpenPairMobile;
 
@@ -2505,16 +2240,10 @@ class _Header extends StatelessWidget {
     required this.tab,
     required this.now,
     required this.refreshing,
-    required this.isServerConnected,
     required this.onRefresh,
-    required this.status,
-    required this.onStatusChanged,
     required this.onOpenPinSetup,
-    required this.hasOnlinePin,
     this.cloudTunnelUrl,
-    this.cloudTunnelState = 'Offline',
     this.primaryIp = '10.28.20.30',
-    this.onOpenCloudTunnel,
     this.pendingMobileCount = 0,
     this.onOpenPairMobile,
   });
@@ -2535,6 +2264,138 @@ class _Header extends StatelessWidget {
         AppTab.configuration => 'Configure pre-trigger buffer duration, silence timeouts & camera policies',
       };
 
+  Future<void> _showPairDeviceChooser(BuildContext context) async {
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF0A0F14),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: const BorderSide(color: Color(0x33109C6D)),
+        ),
+        title: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: const Color(0xFF109C6D).withOpacity(0.18),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFF55E2C0).withOpacity(0.35)),
+              ),
+              child: const Icon(Icons.add_link_rounded, color: Color(0xFF55E2C0), size: 18),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Pair Device', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800)),
+                  Text('Choose a device to connect to SecureLink', style: TextStyle(color: Colors.white60, fontSize: 10.5)),
+                ],
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              InkWell(
+                onTap: () => Navigator.pop(ctx, 'pin'),
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.035),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: Colors.white.withOpacity(0.08)),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.sensors_rounded, color: Color(0xFF55E2C0), size: 22),
+                      SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Wearable Smart PIN', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
+                            SizedBox(height: 2),
+                            Text('Provision and pair via USB or Wi-Fi', style: TextStyle(color: Colors.white60, fontSize: 10.5)),
+                          ],
+                        ),
+                      ),
+                      Icon(Icons.chevron_right_rounded, color: Colors.white38, size: 18),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              InkWell(
+                onTap: () => Navigator.pop(ctx, 'mobile'),
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.035),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: pendingMobileCount > 0
+                          ? const Color(0xFF38BDF8).withOpacity(0.45)
+                          : Colors.white.withOpacity(0.08),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        pendingMobileCount > 0 ? Icons.notification_important_rounded : Icons.qr_code_scanner_rounded,
+                        color: pendingMobileCount > 0 ? const Color(0xFF38BDF8) : const Color(0xFF55E2C0),
+                        size: 22,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Mobile Companion (QR / Tunnel)', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 2),
+                            Text(
+                              pendingMobileCount > 0
+                                  ? '$pendingMobileCount pending pairing request${pendingMobileCount == 1 ? '' : 's'}'
+                                  : 'Connect a phone using QR code or pairing code',
+                              style: TextStyle(
+                                color: pendingMobileCount > 0 ? const Color(0xFF38BDF8) : Colors.white60,
+                                fontSize: 10.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.chevron_right_rounded, color: Colors.white38, size: 18),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel', style: TextStyle(color: Colors.white70)),
+          ),
+        ],
+      ),
+    );
+    if (!context.mounted || choice == null) return;
+    if (choice == 'pin') {
+      onOpenPinSetup();
+    } else if (choice == 'mobile') {
+      onOpenPairMobile?.call();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final time = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
@@ -2545,9 +2406,19 @@ class _Header extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(title, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, letterSpacing: -.5)),
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, letterSpacing: -.5),
+              ),
               const SizedBox(height: 2),
-              Text(subtitle, style: TextStyle(fontSize: 10, color: Colors.white.withOpacity(.50))),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 10, color: Colors.white.withOpacity(.50)),
+              ),
             ],
           ),
         ),
@@ -2564,44 +2435,11 @@ class _Header extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 8),
-        _HeaderStatusPicker(status: status, onChanged: onStatusChanged),
-        const SizedBox(width: 8),
         const OrdinarySpeechPreview(),
         const SizedBox(width: 8),
-        _PairPinHeaderButton(
-          hasPins: hasOnlinePin,
-          onTap: onOpenPinSetup,
-        ),
-        const SizedBox(width: 8),
-        _PairMobileHeaderButton(
+        _PairDeviceHeaderButton(
           pendingCount: pendingMobileCount,
-          onTap: () {
-            if (onOpenPairMobile != null) {
-              onOpenPairMobile!();
-            }
-          },
-        ),
-        const SizedBox(width: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-          decoration: BoxDecoration(color: const Color(0xE60B1016), borderRadius: BorderRadius.circular(11), border: Border.all(color: Colors.white.withOpacity(.07))),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            _StatusDot(active: isServerConnected),
-            const SizedBox(width: 6),
-            Text(isServerConnected ? 'SERVER ONLINE' : 'CHECKPOINT OFFLINE', style: const TextStyle(fontSize: 8.5, fontWeight: FontWeight.w700, letterSpacing: .6)),
-          ]),
-        ),
-        const SizedBox(width: 8),
-        _CloudflareTunnelHeaderButton(
-          tunnelUrl: cloudTunnelUrl,
-          tunnelState: cloudTunnelState,
-          onTap: () {
-            if (onOpenCloudTunnel != null) {
-              onOpenCloudTunnel!();
-            } else {
-              _showCentralSystemSyncDialog(context);
-            }
-          },
+          onTap: () => _showPairDeviceChooser(context),
         ),
         const SizedBox(width: 6),
         IconButton(
@@ -2848,137 +2686,6 @@ class _Header extends StatelessWidget {
             child: const Text('Close', style: TextStyle(color: Colors.white70)),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _CloudflareTunnelHeaderButton extends StatelessWidget {
-  final String? tunnelUrl;
-  final String tunnelState;
-  final VoidCallback onTap;
-
-  const _CloudflareTunnelHeaderButton({
-    super.key,
-    required this.tunnelUrl,
-    this.tunnelState = 'Offline',
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isConnected = tunnelState == 'Connected' && tunnelUrl != null && tunnelUrl!.isNotEmpty;
-    final isTransitioning = tunnelState == 'Starting' || tunnelState == 'Reconnecting';
-    final isError = tunnelState == 'Error';
-    final displayUrl = isConnected
-        ? tunnelUrl!.replaceFirst('https://', '').replaceFirst('http://', '')
-        : (isTransitioning ? tunnelState.toUpperCase() : (isError ? 'TUNNEL ERROR' : 'TUNNEL OFFLINE'));
-
-    final dotColor = isConnected
-        ? const Color(0xFF55E2C0)
-        : isTransitioning
-            ? const Color(0xFFFFB800)
-            : isError
-                ? const Color(0xFFFF5252)
-                : Colors.white38;
-
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: isConnected
-                  ? [const Color(0xFF0F3B2E), const Color(0xFF07211A)]
-                  : isTransitioning
-                      ? [const Color(0xFF332910), const Color(0xFF1F1808)]
-                      : [const Color(0xFF141920), const Color(0xFF0B0E14)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(
-              color: isConnected
-                  ? const Color(0xFF55E2C0).withOpacity(0.4)
-                  : isTransitioning
-                      ? const Color(0xFFFFB800).withOpacity(0.4)
-                      : Colors.white.withOpacity(0.12),
-            ),
-            boxShadow: isConnected
-                ? [
-                    BoxShadow(
-                      color: const Color(0xFF109C6D).withOpacity(0.25),
-                      blurRadius: 8,
-                      spreadRadius: 1,
-                    )
-                  ]
-                : null,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                isConnected
-                    ? Icons.cloud_done_rounded
-                    : isTransitioning
-                        ? Icons.cloud_sync_rounded
-                        : Icons.cloud_off_rounded,
-                size: 14,
-                color: dotColor,
-              ),
-              const SizedBox(width: 6),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'CLOUDFLARE TUNNEL',
-                        style: TextStyle(
-                          fontSize: 7.5,
-                          fontWeight: FontWeight.w800,
-                          color: isConnected
-                              ? const Color(0xFF55E2C0).withOpacity(0.9)
-                              : Colors.white60,
-                          letterSpacing: 0.8,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Container(
-                        width: 5,
-                        height: 5,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: dotColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 1),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 160),
-                    child: Text(
-                      displayUrl,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 9,
-                        color: isConnected ? Colors.white : Colors.white70,
-                        fontWeight: FontWeight.w600,
-                        fontFamily: 'monospace',
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(width: 4),
-              Icon(Icons.open_in_new_rounded, size: 11, color: Colors.white.withOpacity(0.5)),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -3622,6 +3329,7 @@ class _OverviewPage extends StatelessWidget {
   final List<Incident> incidents;
   final List<DeviceStatus> devices;
   final DashboardStatus status;
+  final ValueChanged<DashboardStatus> onStatusChanged;
   final bool isServerConnected;
   final int bufferDurationSeconds;
   final VoidCallback onOpenPinSetup;
@@ -3630,6 +3338,7 @@ class _OverviewPage extends StatelessWidget {
     required this.incidents,
     required this.devices,
     required this.status,
+    required this.onStatusChanged,
     required this.isServerConnected,
     required this.bufferDurationSeconds,
     required this.onOpenPinSetup,
@@ -3657,14 +3366,12 @@ class _OverviewPage extends StatelessWidget {
                 const SizedBox(height: 10),
                 SizedBox(height: 280, child: _CompactDeviceList(devices, onOpenPinSetup: onOpenPinSetup)),
                 const SizedBox(height: 10),
-                SizedBox(
-                  height: 120,
-                  child: _DashboardInfoRow(
-                    status: status,
-                    devices: devices,
-                    isServerConnected: isServerConnected,
-                    bufferDurationSeconds: bufferDurationSeconds,
-                  ),
+                _CollapsibleDiagnosticsPanel(
+                  status: status,
+                  onStatusChanged: onStatusChanged,
+                  devices: devices,
+                  isServerConnected: isServerConnected,
+                  bufferDurationSeconds: bufferDurationSeconds,
                 ),
               ],
             ),
@@ -3688,18 +3395,119 @@ class _OverviewPage extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 10),
-            SizedBox(
-              height: 110,
-              child: _DashboardInfoRow(
-                status: status,
-                devices: devices,
-                isServerConnected: isServerConnected,
-                bufferDurationSeconds: bufferDurationSeconds,
-              ),
+            _CollapsibleDiagnosticsPanel(
+              status: status,
+              onStatusChanged: onStatusChanged,
+              devices: devices,
+              isServerConnected: isServerConnected,
+              bufferDurationSeconds: bufferDurationSeconds,
             ),
           ],
         );
       },
+    );
+  }
+}
+
+class _CollapsibleDiagnosticsPanel extends StatefulWidget {
+  final DashboardStatus status;
+  final ValueChanged<DashboardStatus> onStatusChanged;
+  final List<DeviceStatus> devices;
+  final bool isServerConnected;
+  final int bufferDurationSeconds;
+
+  const _CollapsibleDiagnosticsPanel({
+    required this.status,
+    required this.onStatusChanged,
+    required this.devices,
+    required this.isServerConnected,
+    required this.bufferDurationSeconds,
+  });
+
+  @override
+  State<_CollapsibleDiagnosticsPanel> createState() => _CollapsibleDiagnosticsPanelState();
+}
+
+class _CollapsibleDiagnosticsPanelState extends State<_CollapsibleDiagnosticsPanel> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return _Glass(
+      radius: 16,
+      padding: EdgeInsets.zero,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          InkWell(
+            onTap: () => setState(() => _expanded = !_expanded),
+            borderRadius: BorderRadius.circular(16),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              child: Row(
+                children: [
+                  const Icon(Icons.monitor_heart_outlined, size: 15, color: Color(0xFF55E2C0)),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'SYSTEM DIAGNOSTICS',
+                    style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.w700, letterSpacing: .9),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Network Health · 16kHz Audio Pipeline · Status Controls',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 9.5, color: Colors.white.withOpacity(.42)),
+                    ),
+                  ),
+                  Text(
+                    _expanded ? 'Collapse' : 'Expand',
+                    style: const TextStyle(fontSize: 9.5, color: Color(0xFF55E2C0), fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    _expanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
+                    size: 16,
+                    color: const Color(0xFF55E2C0),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_expanded) ...[
+            Divider(height: 1, color: Colors.white.withOpacity(.06)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        'STATUS SIMULATOR',
+                        style: TextStyle(color: Colors.white.withOpacity(.35), fontSize: 8, fontWeight: FontWeight.w700, letterSpacing: .8),
+                      ),
+                      const SizedBox(width: 10),
+                      _HeaderStatusPicker(status: widget.status, onChanged: widget.onStatusChanged),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 110,
+                    child: _DashboardInfoRow(
+                      status: widget.status,
+                      devices: widget.devices,
+                      isServerConnected: widget.isServerConnected,
+                      bufferDurationSeconds: widget.bufferDurationSeconds,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -3754,7 +3562,7 @@ class _StatusHero extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('CAMPUS SAFETY STATUS', style: TextStyle(color: Colors.white.withOpacity(.35), fontSize: 8, fontWeight: FontWeight.w600, letterSpacing: .9)),
+                Text('SAFETY STATUS', style: TextStyle(color: Colors.white.withOpacity(.35), fontSize: 8, fontWeight: FontWeight.w600, letterSpacing: .9)),
                 const SizedBox(height: 2),
                 Text(status.label, style: TextStyle(color: c, fontSize: 18, fontWeight: FontWeight.w700)),
               ],
@@ -3863,8 +3671,8 @@ class _NetworkHealth extends StatelessWidget {
     // Real Network Name from connected pin or gateway
     final bool isUsb = isPinOnline && activePin.connectionSource == 'USB';
     final wifiName = isPinOnline
-        ? (isUsb ? 'Direct USB Cable (CDC)' : (activePin.network.isNotEmpty ? activePin.network : 'Campus Wi-Fi'))
-        : (isServerConnected ? 'Campus Wi-Fi (Standby)' : 'Disconnected');
+        ? (isUsb ? 'Direct USB Cable (CDC)' : (activePin.network.isNotEmpty ? activePin.network : 'Local Wi-Fi'))
+        : (isServerConnected ? 'Local Wi-Fi (Standby)' : 'Disconnected');
     final wifiColor = isPinOnline
         ? const Color(0xFF57DDA0)
         : (isServerConnected ? const Color(0xFFFFC45D) : const Color(0xFFFF5E72));
@@ -7576,65 +7384,11 @@ class _LevelBadge extends StatelessWidget {
   Widget build(BuildContext context) => Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5), decoration: BoxDecoration(color: level.color.withOpacity(.10), borderRadius: BorderRadius.circular(8), border: Border.all(color: level.color.withOpacity(.14))), child: Text(level.label, style: TextStyle(color: level.color, fontSize: 7.5, fontWeight: FontWeight.w700, letterSpacing: .7)));
 }
 
-class _PairPinHeaderButton extends StatelessWidget {
-  final bool hasPins;
-  final VoidCallback onTap;
-
-  const _PairPinHeaderButton({required this.hasPins, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(11),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          color: hasPins
-              ? const Color(0xFF109C6D).withOpacity(0.14)
-              : const Color(0xFF7F6CFF).withOpacity(0.14),
-          borderRadius: BorderRadius.circular(11),
-          border: Border.all(
-            color: hasPins
-                ? const Color(0xFF109C6D).withOpacity(0.40)
-                : const Color(0xFF7F6CFF).withOpacity(0.35),
-            width: 1.0,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              hasPins ? Icons.sensors_rounded : Icons.sensors_off_rounded,
-              size: 13,
-              color: hasPins ? const Color(0xFF55E2C0) : const Color(0xFF9B88FF),
-            ),
-            const SizedBox(width: 6),
-            Text(
-              hasPins ? 'SMART PIN LINKED' : 'PAIR SMART PIN',
-              style: TextStyle(
-                fontSize: 8.5,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.7,
-                color: hasPins ? const Color(0xFF55E2C0) : const Color(0xFF9B88FF),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PairMobileHeaderButton extends StatelessWidget {
+class _PairDeviceHeaderButton extends StatelessWidget {
   final int pendingCount;
   final VoidCallback onTap;
 
-  const _PairMobileHeaderButton({
-    super.key,
-    required this.pendingCount,
-    required this.onTap,
-  });
+  const _PairDeviceHeaderButton({required this.pendingCount, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -7647,12 +7401,12 @@ class _PairMobileHeaderButton extends StatelessWidget {
         decoration: BoxDecoration(
           color: hasPending
               ? const Color(0xFF38BDF8).withOpacity(0.18)
-              : const Color(0xFF0F2B20).withOpacity(0.25),
+              : const Color(0xFF109C6D).withOpacity(0.16),
           borderRadius: BorderRadius.circular(11),
           border: Border.all(
             color: hasPending
                 ? const Color(0xFF38BDF8).withOpacity(0.55)
-                : const Color(0xFF109C6D).withOpacity(0.35),
+                : const Color(0xFF109C6D).withOpacity(0.40),
             width: 1.0,
           ),
         ),
@@ -7660,13 +7414,13 @@ class _PairMobileHeaderButton extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              hasPending ? Icons.notification_important_rounded : Icons.qr_code_scanner_rounded,
-              size: 13,
+              hasPending ? Icons.notification_important_rounded : Icons.add_rounded,
+              size: 14,
               color: hasPending ? const Color(0xFF38BDF8) : const Color(0xFF55E2C0),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 5),
             Text(
-              hasPending ? 'MOBILE APPROVAL ($pendingCount)' : 'PAIR MOBILE',
+              hasPending ? 'PAIR DEVICE ($pendingCount)' : 'PAIR DEVICE',
               style: TextStyle(
                 fontSize: 8.5,
                 fontWeight: FontWeight.w700,
@@ -10268,7 +10022,7 @@ class _ServerLoadingSplashScreenState extends State<_ServerLoadingSplashScreen>
                   ),
                   const SizedBox(height: 4),
                   const Text(
-                    'CAMPUS SENTINEL',
+                    'PERSONAL SAFETY',
                     style: TextStyle(
                       fontSize: 9,
                       fontWeight: FontWeight.w700,

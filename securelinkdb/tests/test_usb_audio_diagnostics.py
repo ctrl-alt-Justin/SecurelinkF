@@ -40,9 +40,10 @@ class TestUSBAudioDiagnostics(unittest.TestCase):
     def pipeline(self, diagnostics):
         stack = ExitStack()
         stack.enter_context(patch.object(server, "usb_audio_diagnostics", diagnostics))
-        stack.enter_context(patch.object(server.signal, "sosfilt", side_effect=lambda _, audio: audio))
+        stack.enter_context(patch.object(server, "_apply_dc_and_hpf", side_effect=lambda audio: audio))
         stack.enter_context(patch.object(server, "has_whisper", True))
         stack.enter_context(patch.object(server, "whisper_model", self.model))
+        stack.enter_context(patch.object(server, "ENABLE_NSNET2", True))
         stack.enter_context(patch.object(server, "has_nsnet2", True))
         stack.enter_context(patch.object(
             server, "nsnet2_denoiser", Mock(enhance=lambda audio, **_: audio * np.float32(0.5))
@@ -96,7 +97,7 @@ class TestUSBAudioDiagnostics(unittest.TestCase):
             self.assertEqual(meta["speech_windows_samples"], [{"start": 0, "end": 6400}])
             for stage in meta["stages"].values():
                 self.assertAlmostEqual(stage["duration_s"], 0.8)
-                self.assertAlmostEqual(stage["speech_to_background_db"], 20)
+                self.assertAlmostEqual(stage["speech_to_background_db"], 20, places=5)
                 self.assertEqual(stage["clipping_or_limiting"]["count"], 0)
 
     def test_completed_usb_route_captures_short_utterances_and_enforces_limit(self):

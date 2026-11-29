@@ -23,6 +23,7 @@ recordings/
 recordings_review/
 **/recordings_review/
 /securelinkdb/.usb_audio_diagnostics/
+/securelinkdb/ab_samples/
 *.db
 *.db-wal
 *.db-shm
