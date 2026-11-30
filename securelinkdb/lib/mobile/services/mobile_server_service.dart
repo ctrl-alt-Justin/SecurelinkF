@@ -85,14 +85,15 @@ class IncidentReport {
 
   factory IncidentReport.fromJson(Map<String, dynamic> json, {String? host, int? port}) {
     final af = json['audio_file'] as String?;
-    final explicitUrl = json['audio_url'] as String?;
+    final rawAudioUrl = json['audio_url'] as String?;
+    final reviewUrl = json['audio_review_url'] as String?;
+    final explicitUrl =
+        (rawAudioUrl != null && rawAudioUrl.isNotEmpty) ? rawAudioUrl : reviewUrl;
     final sf = json['snapshot_file'] as String?;
     final explicitSnapUrl = json['snapshot_url'] as String?;
     final s = MobileServerService();
     String? computedUrl;
-    if (af != null && af.isNotEmpty) {
-      computedUrl = '${s.baseHttpUrl}/recordings/audio/$af';
-    } else if (explicitUrl != null && explicitUrl.isNotEmpty) {
+    if (explicitUrl != null && explicitUrl.isNotEmpty) {
       if (explicitUrl.contains('127.0.0.1') || explicitUrl.contains('localhost')) {
         final path = explicitUrl.replaceFirst(RegExp(r'https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?'), '');
         computedUrl = '${s.baseHttpUrl}$path';
@@ -101,6 +102,8 @@ class IncidentReport {
       } else {
         computedUrl = explicitUrl;
       }
+    } else if (af != null && af.isNotEmpty) {
+      computedUrl = '${s.baseHttpUrl}/recordings/audio/$af';
     }
 
     String? computedSnapUrl;
@@ -1592,21 +1595,42 @@ class MobileServerService extends ChangeNotifier {
     required String ssid,
     required String password,
     String? alias,
+    String? pairingCode,
+    Uri? apSaveUri,
   }) async {
     final cleanId = pinId.trim().toUpperCase();
 
-    // 1. First attempt direct connection to Pin Setup AP captive portal
+    // 1. First attempt direct HTTP POST connection to Pin Setup AP captive portal
     bool directApSuccess = false;
+    final targetApUri = apSaveUri ?? Uri.parse('http://192.168.4.1/save');
+    final targetServer = isDirectCloudTunnel ? baseHttpUrl : _host;
+    final targetPort = isDirectCloudTunnel ? 443 : _port;
+    final formMap = <String, String>{
+      'ssid': ssid,
+      'pass': password,
+      'server': targetServer,
+      'port': '$targetPort',
+      if (pairingCode != null && pairingCode.trim().isNotEmpty)
+        'pcode': pairingCode.trim(),
+    };
+    final encodedBody = Uri(queryParameters: formMap).query;
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
     try {
-      final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
-      final uri = Uri.parse(
-        'http://192.168.4.1/save?ssid=${Uri.encodeComponent(ssid)}&pass=${Uri.encodeComponent(password)}&server=${Uri.encodeComponent(_host)}&port=$_port',
+      final req = await client.postUrl(targetApUri).timeout(const Duration(seconds: 3));
+      req.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'application/x-www-form-urlencoded; charset=utf-8',
       );
-      final req = await client.getUrl(uri);
-      final res = await req.close();
+      final bodyBytes = utf8.encode(encodedBody);
+      req.contentLength = bodyBytes.length;
+      req.add(bodyBytes);
+      final res = await req.close().timeout(const Duration(seconds: 4));
+      await res.drain<void>();
       if (res.statusCode == 200) directApSuccess = true;
-      client.close();
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      client.close(force: true);
+    }
 
     // 2. Also register via Central System deploy API
     final checkpoint = WifiCheckpoint(

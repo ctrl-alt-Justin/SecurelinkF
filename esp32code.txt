@@ -121,6 +121,8 @@ const int WS_MAX_SEND_FAILS = 3;
 bool wifiConnectInProgress = false;
 unsigned long wifiConnectStartedAt = 0;
 int wifiFailStreak = 0;
+bool usingBackupWifi = false;
+bool forceConfigPortal = false;
 bool needImmediateHeartbeat = false;
 static volatile bool triggerWsConnect = false;
 
@@ -363,6 +365,32 @@ ServerEndpoint parseServerEndpoint(const String& rawUrl, int defaultPort = 8080)
     }
 
     return ep;
+}
+
+bool isRemoteOrTunnelHost(const String& host) {
+    String h = host;
+    h.trim();
+    if (h.length() == 0) return false;
+    String lower = h;
+    lower.toLowerCase();
+    if (lower.startsWith("https://") || lower.startsWith("wss://") || lower.indexOf("trycloudflare.com") >= 0) {
+        return true;
+    }
+    ServerEndpoint ep = parseServerEndpoint(h, server_port);
+    for (size_t i = 0; i < ep.host.length(); i++) {
+        if (isalpha((unsigned char)ep.host[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool isAllDigits(const String& s) {
+    if (s.length() == 0) return false;
+    for (size_t i = 0; i < s.length(); i++) {
+        if (!isdigit((unsigned char)s[i])) return false;
+    }
+    return true;
 }
 
 // Bounded SNTP clock synchronization with zero unverified/insecure fallback
@@ -942,17 +970,90 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
                         Serial.printf("[CFG] Silence Timeout updated to: %lu ms\n", SILENCE_TIMEOUT);
                     }
                 } else if (msg.startsWith("CONFIG:WIFI:")) {
-                    // Format: CONFIG:WIFI:<ssid>:<pass>:<server_ip>:<port>
-                    int p1 = msg.indexOf(':', 12);
-                    int p2 = msg.indexOf(':', p1 + 1);
-                    int p3 = msg.indexOf(':', p2 + 1);
-                    if (p1 > 0 && p2 > 0) {
-                        String n_ssid = msg.substring(12, p1);
-                        String n_pass = msg.substring(p1 + 1, p2);
-                        String n_server = p3 > 0 ? msg.substring(p2 + 1, p3) : msg.substring(p2 + 1);
-                        int n_port = p3 > 0 ? msg.substring(p3 + 1).toInt() : 8080;
-                        if (n_port <= 0) n_port = 8080;
+                    // Supports JSON ("CONFIG:WIFI:{...}") or delimited "<ssid>:<pass>:<server>[:<port>]"
+                    String body = msg.substring(12);
+                    body.trim();
+                    String n_ssid = "";
+                    String n_pass = "";
+                    String n_server = "";
+                    int n_port = 0;
 
+                    if (body.startsWith("{")) {
+                        n_ssid = extractJsonField(body, "ssid");
+                        n_pass = extractJsonField(body, "pass");
+                        if (n_pass.length() == 0) {
+                            n_pass = extractJsonField(body, "password");
+                        }
+                        n_server = extractJsonField(body, "server");
+                        if (n_server.length() == 0) {
+                            n_server = extractJsonField(body, "server_ip");
+                        }
+                        String portStr = extractJsonField(body, "port");
+                        if (isAllDigits(portStr)) {
+                            n_port = portStr.toInt();
+                        }
+                    } else {
+                        int p1 = body.indexOf(':');
+                        if (p1 > 0) {
+                            n_ssid = body.substring(0, p1);
+                            String rest = body.substring(p1 + 1);
+                            int schemeSep = -1;
+                            const char* schemes[] = { ":https://", ":http://", ":wss://", ":ws://" };
+                            for (int si = 0; si < 4; si++) {
+                                int idx = rest.indexOf(schemes[si]);
+                                if (idx >= 0 && (schemeSep < 0 || idx < schemeSep)) {
+                                    schemeSep = idx;
+                                }
+                            }
+                            if (schemeSep >= 0) {
+                                n_pass = rest.substring(0, schemeSep);
+                                String serverAndPort = rest.substring(schemeSep + 1);
+                                int schemeColon = serverAndPort.indexOf(':');
+                                int lastColon = serverAndPort.lastIndexOf(':');
+                                if (lastColon > schemeColon + 2) {
+                                    String portCandidate = serverAndPort.substring(lastColon + 1);
+                                    if (isAllDigits(portCandidate)) {
+                                        n_port = portCandidate.toInt();
+                                        n_server = serverAndPort.substring(0, lastColon);
+                                    } else {
+                                        n_server = serverAndPort;
+                                    }
+                                } else {
+                                    n_server = serverAndPort;
+                                }
+                            } else {
+                                int lastColon = rest.lastIndexOf(':');
+                                if (lastColon >= 0) {
+                                    String tail = rest.substring(lastColon + 1);
+                                    if (isAllDigits(tail)) {
+                                        String passAndHost = rest.substring(0, lastColon);
+                                        int prevColon = passAndHost.lastIndexOf(':');
+                                        if (prevColon >= 0) {
+                                            n_pass = passAndHost.substring(0, prevColon);
+                                            n_server = passAndHost.substring(prevColon + 1);
+                                            n_port = tail.toInt();
+                                        } else {
+                                            n_pass = passAndHost;
+                                            n_server = tail;
+                                        }
+                                    } else {
+                                        n_pass = rest.substring(0, lastColon);
+                                        n_server = tail;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    n_ssid.trim();
+                    n_server.trim();
+                    if (n_port <= 0) {
+                        String srvLower = n_server;
+                        srvLower.toLowerCase();
+                        n_port = (srvLower.startsWith("https://") || srvLower.startsWith("wss://") || srvLower.indexOf("trycloudflare.com") >= 0) ? 443 : 8080;
+                    }
+
+                    if (n_ssid.length() > 0) {
                         Serial.printf("\n[CFG] >>> RECEIVED NEW WI-FI CHECKPOINT OVER WEBSOCKET! <<<\n");
                         Serial.printf("[CFG] New SSID: '%s' | Server: '%s:%d'\n", n_ssid.c_str(), n_server.c_str(), n_port);
 
@@ -968,12 +1069,15 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
                         prefs.putString("pass", n_pass);
                         prefs.putString("server", n_server);
                         prefs.putInt("port", n_port);
+                        prefs.putBool("force_portal", false);
 
                         wifi_ssid = n_ssid;
                         wifi_pass = n_pass;
                         server_host = n_server;
                         server_port = n_port;
                         cachedServerIP = n_server;
+                        usingBackupWifi = false;
+                        forceConfigPortal = false;
 
                         ws.sendTXT("OK:CONFIG_WIFI_SAVED");
                         delay(400);
@@ -984,12 +1088,14 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
                     }
                 } else if (msg == "CMD:FORGET_WIFI" || msg == "CMD:RESET_WIFI") {
                     Serial.println("\n[SYS] >>> RECEIVED 'CMD:FORGET_WIFI' FROM DASHBOARD! <<<");
-                    Serial.println("[SYS] Erasing Wi-Fi credentials from NVS flash...");
+                    Serial.println("[SYS] Erasing Wi-Fi credentials from NVS flash and arming Setup Portal...");
                     prefs.remove("ssid");
                     prefs.remove("pass");
                     prefs.remove("ssid2");
                     prefs.remove("pass2");
                     prefs.remove("token");
+                    prefs.remove("pcode_pending");
+                    prefs.putBool("force_portal", true);
                     wifi_ssid = "";
                     wifi_pass = "";
                     wifi_ssid2 = "";
@@ -998,9 +1104,10 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
                     hasStoredCredentials = false;
                     serverAuthenticated = false;
                     isDevicePaired = false;
+                    forceConfigPortal = true;
                     ws.disconnect();
                     delay(500);
-                    Serial.println("[SYS] Rebooting into Setup Portal...");
+                    Serial.println("[SYS] Rebooting into Setup Portal (SecureLink-Setup / 192.168.4.1)...");
                     ESP.restart();
                 } else if (msgType == "pairing_success") {
                     String newToken = extractJsonField(msg, "device_token");
@@ -1068,13 +1175,18 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
                 }
                 wsConsecutiveDisconnects++;
                 if (wsConsecutiveDisconnects >= WS_MAX_CONSECUTIVE_DISCONNECTS) {
-                    Serial.printf("[WS] %d consecutive disconnects without connecting; clearing stale server IP and NVS server host for UDP 8888 discovery.\n", wsConsecutiveDisconnects);
                     wsConsecutiveDisconnects = 0;
-                    cachedServerIP = "";
-                    server_host = "";
-                    prefs.remove("server");
-                    prefs.remove("server_ip");
-                    prefs.remove("server_host");
+                    if (!isRemoteOrTunnelHost(server_host)) {
+                        Serial.printf("[WS] %d consecutive disconnects on local host; clearing stale server IP and NVS server host for UDP 8888 discovery.\n", WS_MAX_CONSECUTIVE_DISCONNECTS);
+                        cachedServerIP = "";
+                        server_host = "";
+                        prefs.remove("server");
+                        prefs.remove("server_ip");
+                        prefs.remove("server_host");
+                    } else {
+                        Serial.printf("[WS] %d consecutive disconnects on tunnel/remote host; preserving saved host '%s'.\n", WS_MAX_CONSECUTIVE_DISCONNECTS, server_host.c_str());
+                        cachedServerIP = server_host;
+                    }
                     ws.disconnect();
                 }
             }
@@ -1116,8 +1228,14 @@ void setupMicrophone() {
 
 void loadPreferences() {
     prefs.begin("securelink", false);
-    wifi_ssid = prefs.getString("ssid", "SLTYMTBLLS");
-    wifi_pass = prefs.getString("pass", "9945SUmaxx!");
+    forceConfigPortal = prefs.getBool("force_portal", false);
+    if (forceConfigPortal) {
+        wifi_ssid = "";
+        wifi_pass = "";
+    } else {
+        wifi_ssid = prefs.getString("ssid", "SLTYMTBLLS");
+        wifi_pass = prefs.getString("pass", "9945SUmaxx!");
+    }
     wifi_ssid2 = prefs.getString("ssid2", "");
     wifi_pass2 = prefs.getString("pass2", "");
     server_host = prefs.getString("server", "");
@@ -1259,6 +1377,9 @@ void startConfigPortal() {
             prefs.putString("pass", new_pass);
             prefs.putString("server", new_server);
             prefs.putInt("port", new_port);
+            prefs.putBool("force_portal", false);
+            forceConfigPortal = false;
+            usingBackupWifi = false;
             if (new_pcode.length() == 6) {
                 prefs.putString("pcode_pending", new_pcode);
             }
@@ -1291,6 +1412,8 @@ void startConfigPortal() {
     webServer.on("/reset", HTTP_POST, []() {
         prefs.remove("ssid");
         prefs.remove("pass");
+        prefs.putBool("force_portal", true);
+        forceConfigPortal = true;
         wifi_ssid = "";
         wifi_pass = "";
         Serial.println("[AP] Stored Wi-Fi cleared via portal reset button!");
@@ -1350,6 +1473,27 @@ void startConfigPortal() {
     }
 }
 
+void startNextWifiConnect() {
+    String targetSsid = wifi_ssid;
+    String targetPass = wifi_pass;
+    if (usingBackupWifi && wifi_ssid2.length() > 0) {
+        targetSsid = wifi_ssid2;
+        targetPass = wifi_pass2;
+    } else if (targetSsid.length() == 0 && wifi_ssid2.length() > 0) {
+        usingBackupWifi = true;
+        targetSsid = wifi_ssid2;
+        targetPass = wifi_pass2;
+    }
+    if (targetSsid.length() == 0) return;
+    wifiConnectInProgress = true;
+    wifiConnectStartedAt = millis();
+    WiFi.mode(WIFI_STA);
+    WiFi.setSleep(false);
+    WiFi.begin(targetSsid.c_str(), targetPass.c_str());
+    Serial.printf("[WIFI] Connecting to %s SSID '%s'...\n",
+        usingBackupWifi ? "backup" : "primary", targetSsid.c_str());
+}
+
 void discoverCheckpoint() {
     if (hasActiveStream || hasPendingWsConnect || ws.isConnected() || wifiConnectInProgress) return;
 
@@ -1365,18 +1509,19 @@ void discoverCheckpoint() {
     }
 
     if (WiFi.status() != WL_CONNECTED) {
-        if (wifi_ssid.length() == 0) return;
-        wifiConnectInProgress = true;
-        wifiConnectStartedAt = millis();
-        WiFi.mode(WIFI_STA);
-        WiFi.setSleep(false);
-        WiFi.begin(wifi_ssid.c_str(), wifi_pass.c_str());
-        Serial.printf("[WIFI] Connecting to %s...\n", wifi_ssid.c_str());
+        if (wifi_ssid.length() == 0 && wifi_ssid2.length() == 0) return;
+        startNextWifiConnect();
         return;
     }
 
     if (cachedServerIP != "") {
         connectWebSocket(cachedServerIP, server_port);
+        return;
+    }
+
+    if (isRemoteOrTunnelHost(server_host)) {
+        cachedServerIP = server_host;
+        connectWebSocket(server_host, server_port);
         return;
     }
 
@@ -1386,17 +1531,24 @@ void discoverCheckpoint() {
     udp.endPacket();
 
     // Give server up to 700ms to respond over Wi-Fi with minimal polling delay
+    bool foundUdpServer = false;
     unsigned long waitStart = millis();
     while (millis() - waitStart < 700) {
         if (udp.parsePacket()) {
             cachedServerIP = udp.remoteIP().toString();
             Serial.printf("[UDP] Found Checkpoint Server at: %s\n", cachedServerIP.c_str());
+            foundUdpServer = true;
             connectWebSocket(cachedServerIP, server_port);
             break;
         }
         delay(10);
     }
     udp.stop();
+
+    if (!foundUdpServer && server_host.length() > 0) {
+        cachedServerIP = server_host;
+        connectWebSocket(server_host, server_port);
+    }
 }
 
 // Ensure space exists before local recording: deletes oldest timestamped incident
@@ -1420,13 +1572,16 @@ void enforceFreeSpace() {
 
         while (file) {
             String name = String(file.name());
-            if (name.startsWith("inc_") && name.endsWith(".pcm")) {
-                int start = name.indexOf('_') + 1;
-                int end = name.indexOf('.');
-                unsigned long t = name.substring(start, end).toInt();
-                if (t < oldestTime) {
-                    oldestTime = t;
-                    oldestFile = name.startsWith("/") ? name : ("/" + name);
+            String baseName = name.startsWith("/") ? name.substring(1) : name;
+            if ((baseName.startsWith("inc_") || baseName.startsWith("offline_inc_")) && baseName.endsWith(".pcm")) {
+                int start = baseName.lastIndexOf('_') + 1;
+                int end = baseName.lastIndexOf('.');
+                if (start > 0 && end > start) {
+                    unsigned long t = strtoul(baseName.substring(start, end).c_str(), nullptr, 10);
+                    if (t < oldestTime) {
+                        oldestTime = t;
+                        oldestFile = "/" + baseName;
+                    }
                 }
             }
             File nextFile = root.openNextFile();
@@ -1520,12 +1675,15 @@ void processArchiveUpload() {
     } else {
         String finishedPath = uploadFilePath;
         closeArchiveUploadHandle();
-        if (finishedPath.length() > 0) {
-            LittleFS.remove(finishedPath);
-            if (ws.isConnected() && serverAuthenticated) {
-                ws.sendTXT("ARCHIVE_END:" + finishedPath);
+        if (finishedPath.length() > 0 && ws.isConnected() && serverAuthenticated) {
+            bool sentEnd = ws.sendTXT("ARCHIVE_END:" + finishedPath);
+            ws.loop();
+            if (sentEnd && ws.isConnected() && serverAuthenticated) {
+                LittleFS.remove(finishedPath);
+                Serial.printf("[INC] Sync complete. Deleted: %s\n", finishedPath.c_str());
+            } else {
+                Serial.printf("[INC-WARN] ARCHIVE_END send unconfirmed for %s; retaining file for retry.\n", finishedPath.c_str());
             }
-            Serial.printf("[INC] Sync complete. Deleted: %s\n", finishedPath.c_str());
         }
         lastArchiveChunkMs = 0;
     }
@@ -1623,6 +1781,9 @@ void handleSerialCommands() {
                 if (n_server.length() > 0) prefs.putString("server", n_server);
                 prefs.putInt("port", n_port);
                 if (n_pcode.length() >= 6) prefs.putString("pcode_pending", n_pcode);
+                prefs.putBool("force_portal", false);
+                forceConfigPortal = false;
+                usingBackupWifi = false;
                 wifi_ssid = n_ssid;
                 wifi_pass = n_pass;
                 server_host = n_server;
@@ -1749,9 +1910,9 @@ void setup() {
     // BLE is active immediately upon boot so phone can discover and pair without buttons or cables
     setupBLE();
 
-    // If Boot button is manually held at power-on, enter fallback captive portal
-    if (digitalRead(0) == LOW) {
-        Serial.println("[SYS] Boot button held at power-on! Starting manual setup portal...");
+    // If Boot button is manually held at power-on or FORGET_WIFI armed setup mode, enter captive portal
+    if (digitalRead(0) == LOW || forceConfigPortal) {
+        Serial.println("[SYS] Launching SecureLink-Setup Portal (192.168.4.1)...");
         startConfigPortal();
     }
 
@@ -1806,11 +1967,8 @@ void setup() {
     WiFi.mode(WIFI_STA);
     WiFi.setSleep(false);
     String pendingPcode = prefs.getString("pcode_pending", "");
-    if (wifi_ssid.length() > 0 && (hasStoredCredentials || pendingPcode.length() == 6)) {
-        wifiConnectInProgress = true;
-        wifiConnectStartedAt = millis();
-        WiFi.begin(wifi_ssid.c_str(), wifi_pass.c_str());
-        Serial.printf("[WIFI] Non-blocking STA connect initiated for '%s'...\n", wifi_ssid.c_str());
+    if ((wifi_ssid.length() > 0 || wifi_ssid2.length() > 0) && (hasStoredCredentials || pendingPcode.length() == 6)) {
+        startNextWifiConnect();
     }
 }
 
@@ -1990,6 +2148,12 @@ void loop() {
             } else if (millis() - wifiConnectStartedAt > WIFI_CONNECT_TIMEOUT_MS) {
                 wifiConnectInProgress = false;
                 wifiFailStreak++;
+                if (wifi_ssid2.length() > 0 && wifi_ssid.length() > 0) {
+                    usingBackupWifi = !usingBackupWifi;
+                    Serial.printf("[WIFI] Connect timed out; switching to %s SSID ('%s').\n",
+                        usingBackupWifi ? "backup" : "primary",
+                        usingBackupWifi ? wifi_ssid2.c_str() : wifi_ssid.c_str());
+                }
             }
         }
 
@@ -2009,16 +2173,22 @@ void loop() {
         if (hasPendingWsConnect && !ws.isConnected() && (millis() - wsConnectStartedAt > WS_CONNECT_TIMEOUT_MS)) {
             hasPendingWsConnect = false;
             ws.disconnect();
-            cachedServerIP = ""; // Fall back to UDP 8888 discovery on next attempt
-            wsConsecutiveDisconnects++;
-            if (wsConsecutiveDisconnects >= WS_MAX_CONSECUTIVE_DISCONNECTS) {
+            if (!isRemoteOrTunnelHost(server_host)) {
+                cachedServerIP = ""; // Fall back to UDP 8888 discovery on next attempt
+                wsConsecutiveDisconnects++;
+                if (wsConsecutiveDisconnects >= WS_MAX_CONSECUTIVE_DISCONNECTS) {
+                    wsConsecutiveDisconnects = 0;
+                    server_host = "";
+                    prefs.remove("server");
+                    prefs.remove("server_ip");
+                    prefs.remove("server_host");
+                }
+                Serial.println("[WS] Connect attempt timed out; cleared cached server IP for UDP discovery.");
+            } else {
+                cachedServerIP = server_host;
                 wsConsecutiveDisconnects = 0;
-                server_host = "";
-                prefs.remove("server");
-                prefs.remove("server_ip");
-                prefs.remove("server_host");
+                Serial.printf("[WS] Connect attempt timed out; retaining remote/tunnel host '%s'.\n", server_host.c_str());
             }
-            Serial.println("[WS] Connect attempt timed out; cleared cached server IP for UDP discovery.");
         }
 
         static unsigned long lastDiscoverAttemptMs = 0;
@@ -2032,12 +2202,13 @@ void loop() {
             if ((millis() - wsDisconnectedSinceMs) > WS_RECOVERY_WATCHDOG_MS) {
                 wsDisconnectedSinceMs = millis();
                 wsWatchdogTrips++;
-                Serial.printf("[WS-WATCHDOG] Disconnected >20s (trip #%d); clearing cachedServerIP, resetting Wi-Fi/WS state, and re-running discoverCheckpoint().\n", wsWatchdogTrips);
-                cachedServerIP = "";
-                server_host = "";
-                prefs.remove("server");
-                prefs.remove("server_ip");
-                prefs.remove("server_host");
+                if (isRemoteOrTunnelHost(server_host)) {
+                    Serial.printf("[WS-WATCHDOG] Disconnected >20s (trip #%d); preserving tunnel/remote host '%s' and resetting Wi-Fi/WS state.\n", wsWatchdogTrips, server_host.c_str());
+                    cachedServerIP = server_host;
+                } else {
+                    Serial.printf("[WS-WATCHDOG] Disconnected >20s (trip #%d); keeping configured host '%s' and clearing cachedServerIP for UDP 8888 fallback.\n", wsWatchdogTrips, server_host.c_str());
+                    cachedServerIP = "";
+                }
                 ws.disconnect();
                 hasPendingWsConnect = false;
                 hasActiveStream = false;
