@@ -193,61 +193,6 @@ class _SecureLinkMobileAppState extends State<SecureLinkMobileApp> {
                       ),
                     ),
 
-                    // Harmful Words Filter Toggle Button
-                    Tooltip(
-                      message: _serverService.harmfulWordsOnly
-                          ? 'Harmful Words Filter: ON (Alerts on flagged words only)'
-                          : 'Harmful Words Filter: OFF (Receiving all transcripts)',
-                      child: GestureDetector(
-                        onTap: () {
-                          _serverService.toggleHarmfulWordsOnly();
-                        },
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: _serverService.harmfulWordsOnly
-                                ? MobileDesignSystem.primaryGreen.withValues(alpha: 0.22)
-                                : Colors.white.withValues(alpha: 0.05),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: _serverService.harmfulWordsOnly
-                                  ? MobileDesignSystem.primaryGreenMint
-                                  : Colors.white.withValues(alpha: 0.12),
-                              width: _serverService.harmfulWordsOnly ? 1.2 : 1.0,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                _serverService.harmfulWordsOnly
-                                    ? Icons.shield_rounded
-                                    : Icons.shield_outlined,
-                                size: 13,
-                                color: _serverService.harmfulWordsOnly
-                                    ? MobileDesignSystem.primaryGreenMint
-                                    : Colors.white60,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                _serverService.harmfulWordsOnly ? 'FLAGGED' : 'ALL',
-                                style: TextStyle(
-                                  fontSize: 8.5,
-                                  fontWeight: FontWeight.w900,
-                                  letterSpacing: 0.3,
-                                  color: _serverService.harmfulWordsOnly
-                                      ? MobileDesignSystem.primaryGreenMint
-                                      : Colors.white60,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-
                     // Pair with Central System (QR Code / 8-Digit Code)
                     Material(
                       color: Colors.transparent,
@@ -326,7 +271,7 @@ class _SecureLinkMobileAppState extends State<SecureLinkMobileApp> {
                             ),
                             const SizedBox(width: 4),
                             Text(
-                              _serverService.isConnected ? 'CS LIVE' : 'SYNC CS',
+                              _serverService.isConnected ? 'Connected' : 'Offline',
                               style: TextStyle(
                                 fontSize: 8.5,
                                 fontWeight: FontWeight.w800,

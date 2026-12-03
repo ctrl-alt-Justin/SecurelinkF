@@ -92,33 +92,23 @@ class IncidentReport {
     final sf = json['snapshot_file'] as String?;
     final explicitSnapUrl = json['snapshot_url'] as String?;
     final s = MobileServerService();
-    String? computedUrl;
-    if (explicitUrl != null && explicitUrl.isNotEmpty) {
-      if (explicitUrl.contains('127.0.0.1') || explicitUrl.contains('localhost')) {
-        final path = explicitUrl.replaceFirst(RegExp(r'https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?'), '');
-        computedUrl = '${s.baseHttpUrl}$path';
-      } else if (explicitUrl.startsWith('/')) {
-        computedUrl = '${s.baseHttpUrl}$explicitUrl';
-      } else {
-        computedUrl = explicitUrl;
-      }
-    } else if (af != null && af.isNotEmpty) {
-      computedUrl = '${s.baseHttpUrl}/recordings/audio/$af';
-    }
+    final computedUrl = (explicitUrl != null && explicitUrl.isNotEmpty)
+        ? s.resolveMediaUrl(
+            explicitUrl,
+            fallbackPath: (af != null && af.isNotEmpty) ? '/recordings/audio/$af' : null,
+          )
+        : ((af != null && af.isNotEmpty)
+            ? s.resolveMediaUrl('/recordings/audio/$af')
+            : null);
 
-    String? computedSnapUrl;
-    if (explicitSnapUrl != null && explicitSnapUrl.isNotEmpty) {
-      if (explicitSnapUrl.contains('127.0.0.1') || explicitSnapUrl.contains('localhost')) {
-        final path = explicitSnapUrl.replaceFirst(RegExp(r'https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?'), '');
-        computedSnapUrl = '${s.baseHttpUrl}$path';
-      } else if (explicitSnapUrl.startsWith('/')) {
-        computedSnapUrl = '${s.baseHttpUrl}$explicitSnapUrl';
-      } else {
-        computedSnapUrl = explicitSnapUrl;
-      }
-    } else if (sf != null && sf.isNotEmpty) {
-      computedSnapUrl = '${s.baseHttpUrl}/recordings/snapshots/$sf';
-    }
+    final computedSnapUrl = (explicitSnapUrl != null && explicitSnapUrl.isNotEmpty)
+        ? s.resolveMediaUrl(
+            explicitSnapUrl,
+            fallbackPath: (sf != null && sf.isNotEmpty) ? '/recordings/snapshots/$sf' : null,
+          )
+        : ((sf != null && sf.isNotEmpty)
+            ? s.resolveMediaUrl('/recordings/snapshots/$sf')
+            : null);
 
     return IncidentReport(
       id: json['id'] as String? ?? 'INC-${DateTime.now().millisecondsSinceEpoch}',
@@ -143,7 +133,7 @@ class MobileServerService extends ChangeNotifier {
   }
 
   // --- Central System (CS) Identification & Connection ---
-  String _host = '10.28.20.11'; // Current Central System Laptop Wi-Fi IP
+  String _host = '127.0.0.1'; // Central System host (LAN IP / hostname, set via discovery, QR, or manual entry)
   int _port = 8080;
   String _csId = 'CS-CAMPUS-01';
   String _csName = 'SecureLink Campus Central System';
@@ -235,6 +225,39 @@ class MobileServerService extends ChangeNotifier {
       return 'wss://$th';
     }
     return 'ws://$_host:$_port';
+  }
+
+  /// Rewrites any `/recordings/` or `/api/review/audio/` URL (whether it carries
+  /// 127.0.0.1, localhost, a LAN IP, or an expired *.trycloudflare.com host) onto
+  /// the active [baseHttpUrl].
+  String resolveMediaUrl(String? rawUrl, {String? fallbackPath}) {
+    final cleanRaw = rawUrl?.trim() ?? '';
+    if (cleanRaw.isEmpty) {
+      if (fallbackPath != null && fallbackPath.isNotEmpty) {
+        final normalized = fallbackPath.startsWith('/') ? fallbackPath : '/$fallbackPath';
+        return '$baseHttpUrl$normalized';
+      }
+      return '';
+    }
+
+    for (final marker in const ['/api/review/audio/', '/recordings/']) {
+      final idx = cleanRaw.indexOf(marker);
+      if (idx >= 0) {
+        return '$baseHttpUrl${cleanRaw.substring(idx)}';
+      }
+    }
+
+    if (cleanRaw.startsWith('/')) {
+      return '$baseHttpUrl$cleanRaw';
+    }
+    if (!cleanRaw.startsWith('http://') && !cleanRaw.startsWith('https://')) {
+      if (fallbackPath != null && fallbackPath.isNotEmpty) {
+        final normalized = fallbackPath.startsWith('/') ? fallbackPath : '/$fallbackPath';
+        return '$baseHttpUrl$normalized';
+      }
+      return '$baseHttpUrl/$cleanRaw';
+    }
+    return cleanRaw;
   }
 
   /// Resolves the intended Central System server URL for physical Smart Pin provisioning.
@@ -387,7 +410,7 @@ class MobileServerService extends ChangeNotifier {
   Future<void> _loadPreferences() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      _host = prefs.getString('cs_host') ?? (kIsWeb || (!Platform.isAndroid && !Platform.isIOS) ? '127.0.0.1' : '10.28.20.30');
+      _host = prefs.getString('cs_host') ?? (kIsWeb || (!Platform.isAndroid && !Platform.isIOS) ? '127.0.0.1' : '');
       _port = prefs.getInt('cs_port') ?? 8080;
       _csId = prefs.getString('cs_id') ?? 'CS-CAMPUS-01';
       _csName = prefs.getString('cs_name') ?? 'SecureLink Campus Central System';
@@ -578,18 +601,11 @@ class MobileServerService extends ChangeNotifier {
 
     bool found = false;
 
-    // 1. First probe candidate IPs over fast HTTP (1.2s timeout)
-    final candidates = [
-      _host,
-      '10.28.20.30', // Laptop current active Wi-Fi IP
-      '10.28.20.11', // Laptop primary active Wi-Fi IP
-      '10.28.20.28',
-      '127.0.0.1',
-      '192.168.1.100',
-      '192.168.1.101',
-      '192.168.1.104',
-      '192.168.4.1', // Pin AP gateway
-    ];
+    // 1. Probe saved host (plus localhost on desktop/web) before UDP 8888 discovery
+    final candidates = <String>{
+      if (_host.trim().isNotEmpty && _host.trim() != '0.0.0.0') _host.trim(),
+      if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) '127.0.0.1',
+    }.toList();
 
     for (final ip in candidates) {
       if (found) break;
@@ -690,9 +706,12 @@ class MobileServerService extends ChangeNotifier {
     return false;
   }
 
-  /// Explicitly queries Central System for active Cloudflare Tunnel URL across candidate hosts
+  /// Explicitly queries Central System for active Cloudflare Tunnel URL across active host
   Future<String?> fetchCloudTunnel() async {
-    final candidateHosts = [_host, '10.28.20.30', '10.28.20.11', '10.28.20.28', '127.0.0.1'];
+    final candidateHosts = <String>{
+      if (_host.trim().isNotEmpty && _host.trim() != '0.0.0.0') _host.trim(),
+      if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) '127.0.0.1',
+    }.toList();
     for (final h in candidateHosts) {
       try {
         final client = HttpClient()..connectionTimeout = const Duration(milliseconds: 1500);
@@ -1188,9 +1207,10 @@ class MobileServerService extends ChangeNotifier {
         final devId = json['device_id'] as String?;
         final rawSnapUrl = json['snapshot_url'] as String?;
         final sf = json['snapshot_file'] as String?;
-        String? finalSnapUrl = (sf != null && sf.isNotEmpty)
-            ? '$baseHttpUrl/recordings/snapshots/$sf'
-            : rawSnapUrl;
+        final finalSnapUrl = resolveMediaUrl(
+          rawSnapUrl,
+          fallbackPath: (sf != null && sf.isNotEmpty) ? '/recordings/snapshots/$sf' : null,
+        );
 
         final idx = _recentIncidents.indexWhere((i) =>
           (targetIncId != null && targetIncId.isNotEmpty && i.id == targetIncId) ||

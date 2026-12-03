@@ -16,8 +16,11 @@ import sys
 import unittest
 import time
 import io
+import json
+import asyncio
+import tempfile
 import serial
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 # Ensure securelinkdb directory is on sys.path
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -25,6 +28,7 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from usb_manager import USBDeviceManager, HEARTBEAT_TIMEOUT_SEC
+from incident_store import IncidentStore
 import server
 
 
@@ -592,6 +596,203 @@ class TestUSBSerialProtocol(unittest.TestCase):
         self.mgr.audio_analyzing = True
         self.mgr._mark_disconnected("Simulated unplug")
         self.assertFalse(self.mgr.audio_analyzing)
+
+    def test_21_usb_snapshot_framing_and_interleaved_audio_stream(self):
+        """Worker parses multi-chunk SL:SNAP:<len> frames (even with embedded SL: bytes) without breaking SL:AUDIO."""
+        received_snaps = []
+        self.mgr.on_snapshot_received = lambda dev_id, data: received_snaps.append((dev_id, data))
+
+        port = MockSerialPort()
+        self.mgr.serial_port = None
+        fake_jpeg = b"\xff\xd8\xff\xe0" + b"JFIF\x00" + b"SL:FAKE\nEMBEDDED" + (b"\xab\xcd" * 128) + b"\xff\xd9"
+        pcm1 = b"\x01\x00" * 1600  # 3200 bytes
+        pcm2 = b"\x02\x00" * 1600  # 3200 bytes
+
+        with patch("serial.Serial", return_value=port):
+            try:
+                self.mgr.start("COM4")
+                port.read_buffer.extend(b"SL:IDENT:PIN-F360:E8:F6:0A:8C:F3:60:2.1\n")
+                self.wait_for_usb(lambda: self.mgr.is_authenticated)
+
+                # Start active SL:AUDIO stream and send first chunk
+                port.read_buffer.extend(b"SL:STREAM_START:1\n")
+                port.read_buffer.extend(f"SL:AUDIO:{len(pcm1)}:1\n".encode("ascii") + pcm1)
+                self.wait_for_usb(lambda: b"SL:AUDIO:ACK:1\n" in bytes(port.write_buffer))
+
+                # Deliver SL:SNAP header + payload in two chunks (splitting right inside SL:SNAP payload)
+                snap_header = f"SL:SNAP:{len(fake_jpeg)}\n".encode("ascii")
+                split_at = len(snap_header) + 18
+                snap_frame = snap_header + fake_jpeg
+                port.read_buffer.extend(snap_frame[:split_at])
+                time.sleep(0.05)
+                self.assertEqual(len(received_snaps), 0)
+
+                port.read_buffer.extend(snap_frame[split_at:])
+                self.wait_for_usb(lambda: len(received_snaps) == 1)
+                self.assertEqual(received_snaps[0][0], "PIN-F360")
+                self.assertEqual(received_snaps[0][1], fake_jpeg)
+                self.assertTrue(self.mgr.audio_streaming)
+
+                # Continue and close SL:AUDIO stream cleanly
+                port.read_buffer.extend(f"SL:AUDIO:{len(pcm2)}:2\n".encode("ascii") + pcm2)
+                port.read_buffer.extend(f"SL:STREAM_END:1:{len(pcm1) + len(pcm2)}\n".encode("ascii"))
+                self.wait_for_usb(lambda: len(self.completed_audios) == 1)
+                self.assertEqual(self.completed_audios[0][0], "PIN-F360")
+                self.assertEqual(self.completed_audios[0][1], pcm1 + pcm2)
+            finally:
+                self.mgr.stop()
+
+    def test_22_usb_snapshot_saves_and_broadcasts_snapshot_ready(self):
+        """handle_received_snapshot and _on_usb_snapshot_received save JPEG, link latest incident, and notify /ui & /mobile."""
+        fake_jpeg = b"\xff\xd8\xff\xe0MOCK_USB_DANGER_SNAPSHOT\xff\xd9"
+        ui_ws = MagicMock()
+        ui_ws.send_text = AsyncMock()
+        mobile_ws = MagicMock()
+        mobile_ws.send_text = AsyncMock()
+
+        async def _run_check():
+            prev_loop = server.fastapi_event_loop
+            prev_reg = server.registered_devices.get("PIN-F360")
+            server.fastapi_event_loop = asyncio.get_running_loop()
+            server.registered_devices["PIN-F360"] = {
+                "id": "PIN-F360",
+                "latest_incident_id": "INC-DANGER-001",
+            }
+            server.ui_clients.add(ui_ws)
+            server.active_mobile_clients[mobile_ws] = {"device_id": "MOB-01"}
+            try:
+                with tempfile.TemporaryDirectory() as tmpdir, patch.object(
+                    server, "SNAPSHOTS_RECORDINGS_DIR", tmpdir
+                ):
+                    payload = await server.handle_received_snapshot("PIN-F360", fake_jpeg, source="USB")
+                    self.assertIsNotNone(payload)
+                    snap_path = os.path.join(tmpdir, payload["snapshot_file"])
+                    self.assertTrue(os.path.exists(snap_path))
+                    with open(snap_path, "rb") as f:
+                        self.assertEqual(f.read(), fake_jpeg)
+
+                    # Verify callback thread->loop bridge also works end-to-end
+                    server._on_usb_snapshot_received("PIN-F360", fake_jpeg)
+                    await asyncio.sleep(0.05)
+
+                self.assertGreaterEqual(ui_ws.send_text.await_count, 2)
+                self.assertGreaterEqual(mobile_ws.send_text.await_count, 2)
+                ui_event = json.loads(ui_ws.send_text.await_args_list[0].args[0])
+                mobile_event = json.loads(mobile_ws.send_text.await_args_list[0].args[0])
+                for event in (ui_event, mobile_event):
+                    self.assertEqual(event["event_type"], "snapshot_ready")
+                    self.assertEqual(event["device_id"], "PIN-F360")
+                    self.assertEqual(event["incident_id"], "INC-DANGER-001")
+                    self.assertEqual(event["source"], "USB")
+                    self.assertTrue(event["snapshot_file"].endswith(".jpg"))
+                    self.assertIn("/recordings/snapshots/", event["snapshot_url"])
+                    self.assertIn("http://127.0.0.1:8080/recordings/snapshots/", event["local_url"])
+                    self.assertIn("/recordings/snapshots/", event["lan_url"])
+            finally:
+                server.ui_clients.discard(ui_ws)
+                server.active_mobile_clients.pop(mobile_ws, None)
+                server.fastapi_event_loop = prev_loop
+                if prev_reg is None:
+                    server.registered_devices.pop("PIN-F360", None)
+                else:
+                    server.registered_devices["PIN-F360"] = prev_reg
+
+        asyncio.run(_run_check())
+
+    def test_23_snapshots_persist_in_recent_incidents_and_sqlite_across_reconnects(self):
+        """Both USB and Wi-Fi snapshots persist snapshot_file/snapshot_url in recent_incidents and SQLite for reconnects."""
+        usb_jpeg = b"\xff\xd8\xff\xe0USB_DANGER_SNAP\xff\xd9"
+        wifi_jpeg = b"\xff\xd8\xff\xe0WIFI_DANGER_SNAP\xff\xd9"
+
+        async def _run_check():
+            with tempfile.TemporaryDirectory() as tmpdir:
+                db_path = os.path.join(tmpdir, "test_incidents.db")
+                snap_dir = os.path.join(tmpdir, "snapshots")
+                temp_store = IncidentStore(db_path)
+
+                usb_incident = {
+                    "id": "EVT-USB-DANGER-1",
+                    "device_id": "PIN-USB-SNAP",
+                    "score": 9.0,
+                    "level": "DANGER",
+                    "category": "Physical Threat",
+                    "transcript": "Papatayin kita!",
+                    "audio_file": "EVT-USB-DANGER-1.wav",
+                    "audio_url": "http://127.0.0.1:8080/recordings/audio/EVT-USB-DANGER-1.wav",
+                    "source": "USB",
+                }
+                wifi_incident = {
+                    "id": "EVT-WIFI-DANGER-2",
+                    "device_id": "PIN-WIFI-SNAP",
+                    "score": 8.8,
+                    "level": "DANGER",
+                    "category": "Physical Threat",
+                    "transcript": "Susuntukin kita!",
+                    "audio_file": "EVT-WIFI-DANGER-2.wav",
+                    "audio_url": "http://127.0.0.1:8080/recordings/audio/EVT-WIFI-DANGER-2.wav",
+                    "source": "ESP32_DIRECT",
+                }
+                temp_store.save_incident(usb_incident, created_ts=time.time() - 5)
+                temp_store.save_incident(wifi_incident, created_ts=time.time())
+
+                prev_store = server.incident_store
+                prev_recent = list(server.recent_incidents)
+                prev_reg_usb = server.registered_devices.get("PIN-USB-SNAP")
+                prev_reg_wifi = server.registered_devices.get("PIN-WIFI-SNAP")
+                server.incident_store = temp_store
+                server.recent_incidents.clear()
+                server.recent_incidents.extend([dict(usb_incident), dict(wifi_incident)])
+                server.registered_devices["PIN-USB-SNAP"] = {
+                    "id": "PIN-USB-SNAP",
+                    "latest_incident_id": "EVT-USB-DANGER-1",
+                }
+                server.registered_devices["PIN-WIFI-SNAP"] = {
+                    "id": "PIN-WIFI-SNAP",
+                    "latest_incident_id": "EVT-WIFI-DANGER-2",
+                }
+                try:
+                    with patch.object(server, "SNAPSHOTS_RECORDINGS_DIR", snap_dir):
+                        usb_payload = await server.handle_received_snapshot(
+                            "PIN-USB-SNAP", usb_jpeg, source="USB"
+                        )
+                        wifi_payload = await server.handle_received_snapshot(
+                            "PIN-WIFI-SNAP", wifi_jpeg, source="ESP32_DIRECT"
+                        )
+
+                    self.assertIsNotNone(usb_payload)
+                    self.assertIsNotNone(wifi_payload)
+
+                    by_id = {inc["id"]: inc for inc in server.recent_incidents}
+                    self.assertEqual(by_id["EVT-USB-DANGER-1"]["snapshot_file"], usb_payload["snapshot_file"])
+                    self.assertEqual(by_id["EVT-USB-DANGER-1"]["snapshot_url"], usb_payload["snapshot_url"])
+                    self.assertEqual(by_id["EVT-WIFI-DANGER-2"]["snapshot_file"], wifi_payload["snapshot_file"])
+                    self.assertEqual(by_id["EVT-WIFI-DANGER-2"]["snapshot_url"], wifi_payload["snapshot_url"])
+
+                    # Reopen SQLite store to simulate backend/mobile reconnect hydration (mobile_sync_init)
+                    reopened = IncidentStore(db_path)
+                    try:
+                        persisted = {inc["id"]: inc for inc in reopened.list_incidents(limit=10, newest_first=False)}
+                        self.assertEqual(persisted["EVT-USB-DANGER-1"]["snapshot_file"], usb_payload["snapshot_file"])
+                        self.assertEqual(persisted["EVT-USB-DANGER-1"]["snapshot_url"], usb_payload["snapshot_url"])
+                        self.assertEqual(persisted["EVT-WIFI-DANGER-2"]["snapshot_file"], wifi_payload["snapshot_file"])
+                        self.assertEqual(persisted["EVT-WIFI-DANGER-2"]["snapshot_url"], wifi_payload["snapshot_url"])
+                    finally:
+                        reopened.close()
+                finally:
+                    temp_store.close()
+                    server.incident_store = prev_store
+                    server.recent_incidents.clear()
+                    server.recent_incidents.extend(prev_recent)
+                    if prev_reg_usb is None:
+                        server.registered_devices.pop("PIN-USB-SNAP", None)
+                    else:
+                        server.registered_devices["PIN-USB-SNAP"] = prev_reg_usb
+                    if prev_reg_wifi is None:
+                        server.registered_devices.pop("PIN-WIFI-SNAP", None)
+                    else:
+                        server.registered_devices["PIN-WIFI-SNAP"] = prev_reg_wifi
+
+        asyncio.run(_run_check())
 
 
 if __name__ == "__main__":

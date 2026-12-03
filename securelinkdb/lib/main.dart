@@ -636,7 +636,7 @@ class WifiCheckpoint {
 
   factory WifiCheckpoint.fromJson(Map<String, dynamic> json) => WifiCheckpoint(
     id: json['id'] as String? ?? 'chk_${DateTime.now().millisecondsSinceEpoch}',
-    name: json['name'] as String? ?? 'Campus AP',
+    name: json['name'] as String? ?? 'Saved Wi-Fi',
     ssid: json['ssid'] as String? ?? '',
     pass: json['pass'] as String? ?? '',
     serverIp: json['server_ip'] as String? ?? '127.0.0.1',
@@ -776,11 +776,10 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
   DashboardStatus currentStatus = DashboardStatus.safe;
   DateTime now = DateTime.now();
 
-  // Configuration settings for the fleet
+  // Configuration settings for the pins
   int bufferDurationSeconds = 4;
   int silenceTimeoutSeconds = 10;
   int vadStreakThreshold = 8;
-  bool autoDangerSnapshot = true;
   int wifiBatchMs = 100;
 
   List<Incident> liveIncidents = [];
@@ -1274,7 +1273,6 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
       'buffer_duration': bufferDurationSeconds,
       'silence_timeout': silenceTimeoutSeconds,
       'vad_streak': vadStreakThreshold,
-      'auto_danger_snapshot': autoDangerSnapshot,
       'wifi_batch_ms': wifiBatchMs,
     });
     if (isServerConnected && _uiChannel != null) {
@@ -1707,7 +1705,6 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
           bufferDuration: bufferDurationSeconds,
           silenceTimeout: silenceTimeoutSeconds,
           vadStreak: vadStreakThreshold,
-          autoDangerSnapshot: autoDangerSnapshot,
           wifiBatchMs: wifiBatchMs,
           devices: liveDevices,
           checkpoints: checkpoints,
@@ -1716,7 +1713,6 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
           onBufferChanged: (v) => setState(() => bufferDurationSeconds = v),
           onSilenceChanged: (v) => setState(() => silenceTimeoutSeconds = v),
           onVadStreakChanged: (v) => setState(() => vadStreakThreshold = v),
-          onAutoSnapshotChanged: (v) => setState(() => autoDangerSnapshot = v),
           onWifiBatchChanged: (v) => setState(() => wifiBatchMs = v),
           onSave: syncConfigToFleet,
           onForgetWifi: _confirmForgetWifi,
@@ -2494,7 +2490,7 @@ class _Header extends StatelessWidget {
         ),
         const SizedBox(width: 4),
         IconButton(
-          tooltip: 'Central System Mobile Sync Gateway (Priority 1)',
+          tooltip: 'Remote Connection & Mobile Sync',
           onPressed: () => _showCentralSystemSyncDialog(context),
           icon: const Icon(Icons.hub_rounded, size: 19, color: Color(0xFF109C6D)),
         ),
@@ -2538,11 +2534,11 @@ class _Header extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Central System Gateway',
+                    'Remote Connection',
                     style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800),
                   ),
                   Text(
-                    'Primary Life-Safety & AI Hub (Priority 1)',
+                    'Desktop Hub & Mobile Sync',
                     style: TextStyle(color: Color(0xFF55E2C0), fontSize: 10.5, fontWeight: FontWeight.w600),
                   ),
                 ],
@@ -2567,12 +2563,12 @@ class _Header extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Connection Hierarchy Architecture',
+                      'How Devices Connect',
                       style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
                     ),
                     SizedBox(height: 6),
                     Text(
-                      '• Priority 1 (Primary): Central System (This Laptop)\n  Pins stream raw 16kHz audio here for Faster-Whisper STT & TagalogBERT classification.\n\n• Priority 2 (Secondary): Mobile Companion (Teacher/Student)\n  Central System verifies incidents and pushes real-time safety alerts and battery telemetry to the paired phone.',
+                      '• Desktop Hub (This Computer)\n  Pins send audio here for speech detection and incident analysis.\n\n• Mobile Companion\n  Receives real-time safety alerts, snapshots, and battery updates from this hub.',
                       style: TextStyle(color: Colors.white70, fontSize: 10.5, height: 1.4),
                     ),
                   ],
@@ -2637,12 +2633,12 @@ class _Header extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('Cloudflare Global Tunnel (Cellular / Outside)', style: TextStyle(color: Color(0xFF55E2C0), fontSize: 10, fontWeight: FontWeight.w700)),
+                          const Text('Remote Connection (Mobile Data / Outside)', style: TextStyle(color: Color(0xFF55E2C0), fontSize: 10, fontWeight: FontWeight.w700)),
                           SelectableText(
-                            cloudTunnelUrl ?? 'Tunnel Offline (Start Quick Tunnel in Dashboard)',
+                            cloudTunnelUrl ?? 'Offline (Start Remote Connection in Dashboard)',
                             style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w800, fontFamily: 'monospace'),
                           ),
-                          const Text('Bypasses Campus AP Isolation over TLS/WSS Port 443', style: TextStyle(color: Colors.white70, fontSize: 9)),
+                          const Text('Works over mobile data and restricted networks', style: TextStyle(color: Colors.white70, fontSize: 9)),
                         ],
                       ),
                     ),
@@ -3209,7 +3205,7 @@ class _CloudflareTunnelDialogState extends State<_CloudflareTunnelDialog> {
                     const SizedBox(height: 6),
                     _infoRow('Encryption & Security', 'TLS / SSL Port 443 via Cloudflare Edge'),
                     const SizedBox(height: 6),
-                    _infoRow('Campus AP Isolation', 'BYPASSED (Cellular & Outside Wi-Fi Enabled)'),
+                    _infoRow('Remote Connection', 'Active (Mobile Data & Outside Wi-Fi Enabled)'),
                   ],
                 ),
               ),
@@ -5942,7 +5938,6 @@ class _ConfigurationPage extends StatefulWidget {
   final int bufferDuration;
   final int silenceTimeout;
   final int vadStreak;
-  final bool autoDangerSnapshot;
   final int wifiBatchMs;
   final List<DeviceStatus> devices;
   final List<WifiCheckpoint> checkpoints;
@@ -5951,7 +5946,6 @@ class _ConfigurationPage extends StatefulWidget {
   final ValueChanged<int> onBufferChanged;
   final ValueChanged<int> onSilenceChanged;
   final ValueChanged<int> onVadStreakChanged;
-  final ValueChanged<bool> onAutoSnapshotChanged;
   final ValueChanged<int> onWifiBatchChanged;
   final VoidCallback onSave;
   final VoidCallback onForgetWifi;
@@ -5970,7 +5964,6 @@ class _ConfigurationPage extends StatefulWidget {
     required this.bufferDuration,
     required this.silenceTimeout,
     required this.vadStreak,
-    required this.autoDangerSnapshot,
     required this.wifiBatchMs,
     required this.devices,
     required this.checkpoints,
@@ -5979,7 +5972,6 @@ class _ConfigurationPage extends StatefulWidget {
     required this.onBufferChanged,
     required this.onSilenceChanged,
     required this.onVadStreakChanged,
-    required this.onAutoSnapshotChanged,
     required this.onWifiBatchChanged,
     required this.onSave,
     required this.onForgetWifi,
@@ -6074,11 +6066,11 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // =========================================================================
-          // 1. AUTHORIZED WI-FI CHECKPOINTS (CAMPUS ROAMING)
+          // 1. SAVED WI-FI NETWORKS
           // =========================================================================
           _ConfigCard(
-            title: 'AUTHORIZED WI-FI CHECKPOINTS (CAMPUS ROAMING)',
-            subtitle: 'Pre-authorized campus Wi-Fi access points so pins auto-connect anywhere. Deploy to all pins or target a single device.',
+            title: 'SAVED WI-FI NETWORKS',
+            subtitle: 'Saved Wi-Fi networks so your pins can connect automatically. Send to all pins or pick one device.',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -6086,13 +6078,13 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      '${widget.checkpoints.length} Authorized Checkpoint(s) Configured',
+                      '${widget.checkpoints.length} Saved Wi-Fi Network(s)',
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF55E2C0)),
                     ),
                     ElevatedButton.icon(
                       onPressed: widget.onAddCheckpoint,
                       icon: const Icon(Icons.add_location_alt_rounded, size: 14),
-                      label: const Text('+ Add Checkpoint', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700)),
+                      label: const Text('+ Add Wi-Fi', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700)),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF109C6D),
                         foregroundColor: Colors.white,
@@ -6117,11 +6109,11 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                         children: [
                           Icon(Icons.wifi_off_rounded, size: 28, color: Colors.white.withOpacity(0.3)),
                           const SizedBox(height: 6),
-                          Text('No authorized checkpoints added yet.', style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 11)),
+                          Text('No saved Wi-Fi networks yet.', style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 11)),
                           const SizedBox(height: 6),
                           TextButton(
                             onPressed: widget.onAddCheckpoint,
-                            child: const Text('Add your first authorized Wi-Fi network', style: TextStyle(color: Color(0xFF55E2C0), fontSize: 10)),
+                            child: const Text('Add your first Wi-Fi network', style: TextStyle(color: Color(0xFF55E2C0), fontSize: 10)),
                           ),
                         ],
                       ),
@@ -6217,14 +6209,14 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                                 IconButton(
                                   icon: const Icon(Icons.edit_rounded, size: 14),
                                   color: Colors.white60,
-                                  tooltip: 'Edit Checkpoint',
+                                  tooltip: 'Edit Wi-Fi',
                                   visualDensity: VisualDensity.compact,
                                   onPressed: () => widget.onEditCheckpoint(chk),
                                 ),
                                 IconButton(
                                   icon: const Icon(Icons.delete_outline_rounded, size: 14),
                                   color: Colors.white38,
-                                  tooltip: 'Delete Checkpoint',
+                                  tooltip: 'Delete Wi-Fi',
                                   visualDensity: VisualDensity.compact,
                                   onPressed: () => widget.onDeleteCheckpoint(chk.id),
                                 ),
@@ -6559,32 +6551,10 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
           const SizedBox(height: 12),
 
           // =========================================================================
-          // 3. CAMERA & WI-FI RF BATCHING
+          // 3. WI-FI RF PACKET BATCHING
           // =========================================================================
           Row(
             children: [
-              Expanded(
-                child: _ConfigCard(
-                  title: 'CAMERA EVIDENCE TRIGGER POLICY',
-                  subtitle: 'Controls when the OV2640 camera wakes up on wearable pins',
-                  child: Column(
-                    children: [
-                      SwitchListTile(
-                        value: widget.autoDangerSnapshot,
-                        onChanged: widget.onAutoSnapshotChanged,
-                        activeColor: const Color(0xFFFF4D67),
-                        title: const Text('Capture Snapshot on DANGER Only', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                        subtitle: Text(
-                          'Keeps camera in standby during Normal, Warning, and Threat events. Essential to reach 6-8h on 200mAh battery.',
-                          style: TextStyle(fontSize: 9, color: Colors.white.withOpacity(0.45)),
-                        ),
-                        contentPadding: EdgeInsets.zero,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
               Expanded(
                 child: _ConfigCard(
                   title: 'WI-FI RF PACKET BATCHING',

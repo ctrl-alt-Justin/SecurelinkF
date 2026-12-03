@@ -15,7 +15,7 @@ import os
 import sys
 import unittest
 import asyncio
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 # Ensure securelinkdb directory is on sys.path
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -23,6 +23,7 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 import server
+import tunnel_manager
 
 
 class TestBackendIdentityAndLifecycle(unittest.TestCase):
@@ -144,6 +145,32 @@ class TestBackendIdentityAndLifecycle(unittest.TestCase):
             resp = asyncio.run(server.connect_usb_port({"port": "COM4"}))
             self.assertEqual(resp["status"], "success")
             self.assertEqual(resp["port"], "COM4")
+
+    def test_09_cloudflared_uses_http2_protocol(self):
+        """Cloudflare Quick Tunnel launches over TCP/HTTP2 (--protocol http2) to bypass firewall UDP drops."""
+        mgr = tunnel_manager.CloudflareTunnelManager(port=8080)
+        mock_proc = MagicMock()
+        mock_proc.poll.return_value = None
+
+        async def _run_start():
+            with patch.object(mgr, "find_cloudflared_binary", return_value="cloudflared"), \
+                 patch.object(mgr, "_cleanup_orphaned_processes"), \
+                 patch.object(mgr, "_save_config"), \
+                 patch.object(mgr, "_monitor_loop", new=AsyncMock()), \
+                 patch("tunnel_manager.subprocess.Popen", return_value=mock_proc) as mock_popen:
+                await mgr.start()
+                self.assertEqual(mock_popen.call_count, 1)
+                cmd = mock_popen.call_args.args[0]
+                self.assertIn("--protocol", cmd)
+                proto_idx = cmd.index("--protocol")
+                self.assertEqual(cmd[proto_idx + 1], "http2")
+                self.assertIn("--url", cmd)
+                url_idx = cmd.index("--url")
+                self.assertEqual(cmd[url_idx + 1], "http://127.0.0.1:8080")
+                if mgr._monitor_task is not None:
+                    await mgr._monitor_task
+
+        asyncio.run(_run_start())
 
 
 if __name__ == "__main__":

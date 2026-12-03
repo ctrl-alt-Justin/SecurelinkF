@@ -78,10 +78,17 @@ class IncidentStore:
                 duration TEXT,
                 source TEXT,
                 relayed_by TEXT,
+                snapshot_file TEXT,
+                snapshot_url TEXT,
                 payload_json TEXT NOT NULL
             )
             """
         )
+        existing_cols = {r[1] for r in cur.execute("PRAGMA table_info(incidents)").fetchall()}
+        if "snapshot_file" not in existing_cols:
+            cur.execute("ALTER TABLE incidents ADD COLUMN snapshot_file TEXT")
+        if "snapshot_url" not in existing_cols:
+            cur.execute("ALTER TABLE incidents ADD COLUMN snapshot_url TEXT")
         cur.execute(
             "CREATE INDEX IF NOT EXISTS idx_incidents_created_ts ON incidents (created_ts DESC)"
         )
@@ -137,6 +144,11 @@ class IncidentStore:
         payload["relayed_by"] = row["relayed_by"]
         if row["audio_review_url"] is not None:
             payload["audio_review_url"] = row["audio_review_url"]
+        row_keys = set(row.keys())
+        if "snapshot_file" in row_keys and row["snapshot_file"] is not None:
+            payload["snapshot_file"] = row["snapshot_file"]
+        if "snapshot_url" in row_keys and row["snapshot_url"] is not None:
+            payload["snapshot_url"] = row["snapshot_url"]
         payload.pop("audio_token_hash", None)
         return payload
 
@@ -180,7 +192,8 @@ class IncidentStore:
                     reviewed_by, reviewed_at, created_at, created_ts,
                     audio, audio_authorized, audio_url, local_audio_url,
                     lan_audio_url, audio_review_url, audio_file, audio_token_hash,
-                    video, duration, source, relayed_by, payload_json
+                    video, duration, source, relayed_by, snapshot_file, snapshot_url,
+                    payload_json
                 ) VALUES (
                     ?, ?, ?, ?, ?, ?,
                     ?, ?, ?,
@@ -189,7 +202,8 @@ class IncidentStore:
                     ?, ?, ?, ?,
                     ?, ?, ?, ?,
                     ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?,
+                    ?
                 )
                 """,
                 (
@@ -224,11 +238,54 @@ class IncidentStore:
                     record.get("duration"),
                     record.get("source"),
                     record.get("relayed_by"),
+                    record.get("snapshot_file"),
+                    record.get("snapshot_url"),
                     serialized,
                 ),
             )
             self._conn.commit()
         return record
+
+    def update_snapshot(
+        self,
+        incident_id: str,
+        snapshot_file: str,
+        snapshot_url: str,
+        local_url: Optional[str] = None,
+        lan_url: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Persist snapshot_file and snapshot_url onto an existing incident row."""
+        if not incident_id:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM incidents WHERE id = ?",
+                (incident_id,),
+            ).fetchone()
+            if row is None:
+                return None
+
+            current = self._row_to_dict(row)
+            current["snapshot_file"] = snapshot_file
+            current["snapshot_url"] = snapshot_url
+            if local_url:
+                current["local_snapshot_url"] = local_url
+            if lan_url:
+                current["lan_snapshot_url"] = lan_url
+
+            serialized = json.dumps(current, ensure_ascii=False)
+            self._conn.execute(
+                """
+                UPDATE incidents
+                SET snapshot_file = ?,
+                    snapshot_url = ?,
+                    payload_json = ?
+                WHERE id = ?
+                """,
+                (snapshot_file, snapshot_url, serialized, incident_id),
+            )
+            self._conn.commit()
+            return current
 
     def get_incident(self, incident_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:

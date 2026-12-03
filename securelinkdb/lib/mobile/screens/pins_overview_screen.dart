@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import '../models/device_model.dart';
-import '../services/ble_pin_relay_service.dart';
 import '../services/mobile_server_service.dart';
 import '../widgets/mobile_components.dart';
 import '../widgets/pair_mobile_modal.dart';
@@ -27,7 +26,6 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
   @override
   void initState() {
     super.initState();
-    BlePinRelayService().addListener(_onBleRelayStateChanged);
     // At first open, actively look for smart pins
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (widget.service.pairedDevices.isEmpty) {
@@ -38,12 +36,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
 
   @override
   void dispose() {
-    BlePinRelayService().removeListener(_onBleRelayStateChanged);
     super.dispose();
-  }
-
-  void _onBleRelayStateChanged() {
-    if (mounted) setState(() {});
   }
 
   List<DeviceStatus> get _targetDevicePool {
@@ -558,7 +551,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  'Deploy Wi-Fi to ${dev.id}',
+                  'Update Wi-Fi on ${dev.id}',
                   style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800),
                 ),
                 IconButton(
@@ -569,7 +562,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Select a saved campus Wi-Fi checkpoint to push to this pin over-the-air.',
+              'Select a saved Wi-Fi network to send to this pin.',
               style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 12),
             ),
             const SizedBox(height: 16),
@@ -578,7 +571,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
                 padding: const EdgeInsets.all(20),
                 alignment: Alignment.center,
                 child: Text(
-                  'No saved campus checkpoints yet. Add one in the "Wi-Fi Config" tab.',
+                  'No saved Wi-Fi networks yet. Add one in the "Wi-Fi" tab.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 12),
                 ),
@@ -603,258 +596,13 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),
-                    child: const Text('Push', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                    child: const Text('Update', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
                   ),
                 ),
               ),
             const SizedBox(height: 12),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildBleRelayCard() {
-    final ble = BlePinRelayService();
-    final isConn = ble.isConnected;
-    final isStreaming = ble.state == BleRelayState.streaming;
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-      decoration: BoxDecoration(
-        gradient: isConn
-            ? const LinearGradient(
-                colors: [Color(0xFF0D2847), Color(0xFF071424)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              )
-            : LinearGradient(
-                colors: [const Color(0xFF141923), const Color(0xFF0D1017)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: isConn
-              ? (isStreaming ? const Color(0xFF00E5FF) : const Color(0xFF3898FF).withValues(alpha: 0.6))
-              : Colors.white.withValues(alpha: 0.08),
-          width: isConn ? 1.2 : 1.0,
-        ),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: isConn
-                  ? const Color(0xFF007AFF).withValues(alpha: 0.22)
-                  : Colors.white.withValues(alpha: 0.05),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: isConn
-                    ? const Color(0xFF00A2FF).withValues(alpha: 0.5)
-                    : Colors.white.withValues(alpha: 0.1),
-              ),
-            ),
-            child: Icon(
-              isStreaming ? Icons.graphic_eq_rounded : Icons.bluetooth_audio_rounded,
-              color: isConn ? const Color(0xFF00C6FF) : Colors.white60,
-              size: 20,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Text(
-                      'BLE AUDIO RELAY',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.3,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                      decoration: BoxDecoration(
-                        color: isConn
-                            ? (isStreaming ? const Color(0xFF00E5FF) : const Color(0xFF007AFF))
-                            : Colors.white.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        isStreaming
-                            ? 'STREAMING'
-                            : (isConn ? 'BRIDGED' : 'IDLE'),
-                        style: TextStyle(
-                          color: isStreaming ? Colors.black : Colors.white,
-                          fontSize: 8.5,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  isConn
-                      ? 'Relaying pin audio over mobile data • ${ble.formattedRelayedData}'
-                      : 'Bridge pin audio to cellular when enterprise Wi-Fi blocks P2P',
-                  style: TextStyle(
-                    color: isConn ? const Color(0xFF81D4FA) : Colors.white.withValues(alpha: 0.5),
-                    fontSize: 10.5,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (isConn)
-            IconButton(
-              onPressed: () => ble.disconnect(),
-              icon: const Icon(Icons.link_off_rounded, color: Colors.white60, size: 20),
-              tooltip: 'Disconnect BLE Relay',
-            )
-          else
-            TextButton.icon(
-              onPressed: () => _openBleScanModal(),
-              icon: ble.isScanning
-                  ? const SizedBox(
-                      width: 12,
-                      height: 12,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF00C6FF)),
-                    )
-                  : const Icon(Icons.radar_rounded, size: 14, color: Color(0xFF00C6FF)),
-              label: Text(
-                ble.isScanning ? 'Scanning' : 'Bridge',
-                style: const TextStyle(
-                  color: Color(0xFF00C6FF),
-                  fontWeight: FontWeight.w800,
-                  fontSize: 11,
-                ),
-              ),
-              style: TextButton.styleFrom(
-                backgroundColor: const Color(0xFF007AFF).withValues(alpha: 0.15),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  void _openBleScanModal() {
-    final ble = BlePinRelayService();
-    ble.startScan();
-
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: const Color(0xFF0E151A),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) {
-          return Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Row(
-                      children: [
-                        Icon(Icons.bluetooth_searching_rounded, color: Color(0xFF00C6FF)),
-                        SizedBox(width: 10),
-                        Text(
-                          'Connect Pin BLE Bridge',
-                          style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800),
-                        ),
-                      ],
-                    ),
-                    IconButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      icon: const Icon(Icons.close_rounded, color: Colors.white60),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Select your SecureLink Pin to bridge 16kHz PCM voice packets via cellular data when Wi-Fi is isolated.',
-                  style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 11.5),
-                ),
-                const SizedBox(height: 16),
-                if (ble.scanResults.isEmpty)
-                  Container(
-                    padding: const EdgeInsets.symmetric(vertical: 28),
-                    alignment: Alignment.center,
-                    child: Column(
-                      children: [
-                        const CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF00C6FF)),
-                        const SizedBox(height: 14),
-                        Text(
-                          ble.statusMessage,
-                          style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 12),
-                        ),
-                      ],
-                    ),
-                  )
-                else
-                  ...ble.scanResults.map((r) {
-                    final name = r.advertisementData.advName.isNotEmpty
-                        ? r.advertisementData.advName
-                        : (r.device.platformName.isNotEmpty ? r.device.platformName : 'SecureLink Pin');
-                    return ListTile(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      tileColor: Colors.white.withValues(alpha: 0.04),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      leading: const Icon(Icons.badge_rounded, color: Color(0xFF00C6FF)),
-                      title: Text(name, style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700)),
-                      subtitle: Text('RSSI: ${r.rssi} dBm • Nordic UART Service Ready', style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 10.5)),
-                      trailing: ElevatedButton(
-                        onPressed: () async {
-                          Navigator.pop(ctx);
-                          final success = await ble.connectToDevice(r.device, widget.service);
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                backgroundColor: const Color(0xFF0E151A),
-                                content: Text(
-                                  success
-                                      ? 'Connected BLE Audio Relay to $name!'
-                                      : 'Failed to connect BLE to $name',
-                                  style: TextStyle(
-                                    color: success ? const Color(0xFF00C6FF) : MobileDesignSystem.statusWarning,
-                                  ),
-                                ),
-                              ),
-                            );
-                          }
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF007AFF),
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                        ),
-                        child: const Text('Bridge', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
-                      ),
-                    );
-                  }),
-                const SizedBox(height: 12),
-              ],
-            ),
-          );
-        },
       ),
     );
   }
@@ -892,26 +640,29 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Smart Wearable Pins',
-                    style: TextStyle(color: Colors.white, fontSize: 17.5, fontWeight: FontWeight.w900, letterSpacing: -0.3),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    widget.service.isConnected
-                        ? 'Central System Active • ${widget.service.csId}'
-                        : 'Central System Offline (Tap to reconnect)',
-                    style: TextStyle(
-                      color: widget.service.isConnected ? MobileDesignSystem.primaryGreenMint : MobileDesignSystem.statusWarning,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Smart Wearable Pins',
+                      style: TextStyle(color: Colors.white, fontSize: 17.5, fontWeight: FontWeight.w900, letterSpacing: -0.3),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 2),
+                    Text(
+                      widget.service.isConnected
+                          ? 'Protection Active'
+                          : 'Server offline — your Pin will record locally and sync when reconnected.',
+                      style: TextStyle(
+                        color: widget.service.isConnected ? MobileDesignSystem.primaryGreenMint : MobileDesignSystem.statusWarning,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
                 decoration: BoxDecoration(
@@ -1063,10 +814,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
           ),
           const SizedBox(height: 12),
 
-          // BLE Audio Relay Bridge (Cellular Piggyback)
-          _buildBleRelayCard(),
-
-          // Live Safety Alert Banner (if incidents detected by CS for paired pins)
+          // Live Safety Alert Banner (if incidents detected for paired pins)
           if (incidents.isNotEmpty) ...[
             _buildLiveIncidentCard(incidents.first),
             const SizedBox(height: 14),
@@ -1100,7 +848,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
                   onPressed: _openPairCentralSystemModal,
                   icon: const Icon(Icons.qr_code_scanner_rounded, size: 15, color: MobileDesignSystem.primaryGreenMint),
                   label: const Text(
-                    'Pair CS',
+                    'Connect Hub',
                     style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5, color: MobileDesignSystem.primaryGreenMint),
                   ),
                   style: OutlinedButton.styleFrom(
@@ -1147,7 +895,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: _metricCard('VAD Standby', '$standby', Icons.mic_rounded, MobileDesignSystem.accentCyan),
+                child: _metricCard('Listening', '$standby', Icons.mic_rounded, MobileDesignSystem.accentCyan),
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -1266,7 +1014,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
                 const SizedBox(width: 8),
                 _filterChip('ONLINE', 'Online ($online)'),
                 const SizedBox(width: 8),
-                _filterChip('STANDBY', 'VAD Standby ($standby)'),
+                _filterChip('STANDBY', 'Listening ($standby)'),
                 const SizedBox(width: 8),
                 _filterChip('OFFLINE', 'Offline ($offline)'),
               ],
@@ -1294,8 +1042,8 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
                   const SizedBox(height: 8),
                   Text(
                     widget.service.isSearchingPins
-                        ? 'Broadcasting UDP on port 8888 & scanning BLE for student badges...'
-                        : 'Pair a Seeed Studio XIAO ESP32S3 badge to monitor battery, Wi-Fi configuration, and live safety alerts.',
+                        ? 'Searching for smart pins on your Wi-Fi network...'
+                        : 'Pair your Smart Pin over Wi-Fi to monitor battery, network settings, and live safety alerts.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: Colors.white.withValues(alpha: 0.65),
@@ -1312,7 +1060,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
                       onPressed: _openPairModal,
                       icon: const Icon(Icons.add_link_rounded),
                       label: const Text(
-                        'Pair Smart Pin (Wi-Fi / Bluetooth)',
+                        'Pair Smart Pin (Wi-Fi)',
                         style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13.5),
                       ),
                       style: ElevatedButton.styleFrom(

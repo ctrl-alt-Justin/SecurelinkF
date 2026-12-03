@@ -30,6 +30,7 @@ HEARTBEAT_TIMEOUT_SEC = 6.0
 HANDSHAKE_TIMEOUT_SEC = 5.0
 HANDSHAKE_RETRY_SEC = 1.0
 DEFAULT_BAUD = 115200
+MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024  # 2 MB upper bound for USB JPEG snapshots
 
 # ESP32-S3 USB CDC identifiers
 ESP32S3_VID_PID = ("303A", "1001")
@@ -87,10 +88,12 @@ class USBDeviceManager:
         on_device_update: Optional[Callable[[Dict[str, Any]], None]] = None,
         on_audio_complete: Optional[Callable[[str, bytes], None]] = None,
         verify_credential_fn: Optional[Callable[[str], bool]] = None,
+        on_snapshot_received: Optional[Callable[[str, bytes], None]] = None,
     ):
         self.on_device_update = on_device_update
         self.on_audio_complete = on_audio_complete
         self.verify_credential_fn = verify_credential_fn
+        self.on_snapshot_received = on_snapshot_received
 
         self.serial_port: Optional[serial.Serial] = None
         self.current_port_name: Optional[str] = None
@@ -664,6 +667,30 @@ class USBDeviceManager:
                                 self._send_text(f"SL:AUDIO:ACK:{seq_num}\n")
                             continue
 
+                # Check if this is a binary JPEG snapshot frame header: SL:SNAP:<len>
+                if header_str.startswith("SL:SNAP:"):
+                    parts = header_str.split(":")
+                    if len(parts) >= 3:
+                        try:
+                            snap_len = int(parts[2])
+                        except ValueError:
+                            snap_len = -1
+
+                        if 0 < snap_len <= MAX_SNAPSHOT_BYTES:
+                            total_needed = newline_idx + 1 + snap_len
+                            if len(buffer) < total_needed:
+                                # Keep heartbeat alive while multi-chunk snapshot bytes arrive
+                                if self.is_authenticated:
+                                    self.last_heartbeat_ts = time.time()
+                                break
+
+                            raw_jpeg = bytes(buffer[newline_idx + 1 : total_needed])
+                            del buffer[:total_needed]
+                            if self.is_authenticated:
+                                self.last_heartbeat_ts = time.time()
+                                self._handle_snapshot(raw_jpeg)
+                            continue
+
                 # Normal line-delimited message: consume header line
                 del buffer[: newline_idx + 1]
                 self._handle_command(header_str)
@@ -940,6 +967,19 @@ class USBDeviceManager:
             self.audio_streaming = True
             self.vad_state = "STREAMING AUDIO (USB)"
             self._emit_device_update(state="STREAMING AUDIO (USB)")
+
+    def _handle_snapshot(self, jpeg_bytes: bytes):
+        """Dispatches a completed binary JPEG snapshot received over USB."""
+        if not jpeg_bytes:
+            return
+        logger.info(
+            f"[USB-SNAP] Received camera snapshot from '{self.device_id}' ({len(jpeg_bytes)} bytes)."
+        )
+        if self.on_snapshot_received and self.device_id:
+            try:
+                self.on_snapshot_received(self.device_id, jpeg_bytes)
+            except Exception as e:
+                logger.error(f"[USB-SNAP] Error invoking on_snapshot_received: {e}")
 
     def _emit_device_update(self, state: str = "VAD ARMED"):
         """Emits unified device status dict to callback for dashboard and backend."""

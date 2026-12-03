@@ -1498,7 +1498,7 @@ class TestPinRegistrationPromotion(unittest.IsolatedAsyncioTestCase):
         loop_sock.close.assert_called_once()
 
     def test_40_firmware_stale_server_ip_recovery(self):
-        """Firmware must clear stale cachedServerIP and NVS server keys after 3 consecutive disconnects."""
+        """Firmware must clear cachedServerIP in RAM for UDP discovery without wiping saved NVS server keys."""
         esp32_file = os.path.join(BASE_DIR, "..", "esp32code.txt")
         with open(esp32_file, "r", encoding="utf-8") as f:
             code = f.read()
@@ -1508,9 +1508,10 @@ class TestPinRegistrationPromotion(unittest.IsolatedAsyncioTestCase):
         self.assertIn('String server_host = "";', code)
         self.assertIn('String cachedServerIP = "";', code)
         self.assertIn('prefs.getString("server", "")', code)
-        self.assertIn('prefs.remove("server")', code)
-        self.assertIn('prefs.remove("server_ip")', code)
-        self.assertIn('prefs.remove("server_host")', code)
+        self.assertIn('cachedServerIP = "";', code)
+        self.assertNotIn('prefs.remove("server")', code)
+        self.assertNotIn('prefs.remove("server_ip")', code)
+        self.assertNotIn('prefs.remove("server_host")', code)
         self.assertIn("wsConsecutiveDisconnects >= WS_MAX_CONSECUTIVE_DISCONNECTS", code)
 
     def test_41_firmware_spaced_json_auth_ok_and_archive_preemption(self):

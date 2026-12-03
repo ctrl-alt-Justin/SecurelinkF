@@ -546,6 +546,106 @@ def _on_usb_audio_complete(device_id: str, pcm_bytes: bytes):
     else:
         logger.error("[USB] Cannot dispatch completed audio: FastAPI main event loop is not running")
 
+
+async def handle_received_snapshot(device_id: str, jpeg_bytes: bytes, source: str = "USB") -> Optional[dict]:
+    """Save an incoming JPEG snapshot, link it to the latest DANGER incident, and broadcast snapshot_ready."""
+    if not jpeg_bytes:
+        return None
+
+    device_id = device_id.strip().upper()
+    os.makedirs(SNAPSHOTS_RECORDINGS_DIR, exist_ok=True)
+    snap_id = f"snap_{device_id}_{int(time.time())}.jpg"
+    snap_path = os.path.join(SNAPSHOTS_RECORDINGS_DIR, snap_id)
+    with open(snap_path, "wb") as snap_file:
+        snap_file.write(jpeg_bytes)
+    print(f"[CAM] DANGER Snapshot saved to {snap_path} ({len(jpeg_bytes)} bytes)")
+
+    latest_incident_id = registered_devices.get(device_id, {}).get("latest_incident_id", "")
+    if not latest_incident_id:
+        for inc in reversed(recent_incidents):
+            if str(inc.get("device_id", "")).strip().upper() == device_id and inc.get("level") == "DANGER":
+                latest_incident_id = inc.get("incident_id") or inc.get("id") or ""
+                if latest_incident_id:
+                    break
+    if not latest_incident_id:
+        for inc in reversed(recent_incidents):
+            if str(inc.get("device_id", "")).strip().upper() == device_id:
+                latest_incident_id = inc.get("incident_id") or inc.get("id") or ""
+                if latest_incident_id:
+                    break
+    if not latest_incident_id:
+        try:
+            persisted_recent = incident_store.list_incidents(limit=20, newest_first=True)
+            for inc in persisted_recent:
+                if str(inc.get("device_id", "")).strip().upper() == device_id and inc.get("level") == "DANGER":
+                    latest_incident_id = inc.get("incident_id") or inc.get("id") or ""
+                    if latest_incident_id:
+                        break
+            if not latest_incident_id:
+                for inc in persisted_recent:
+                    if str(inc.get("device_id", "")).strip().upper() == device_id:
+                        latest_incident_id = inc.get("incident_id") or inc.get("id") or ""
+                        if latest_incident_id:
+                            break
+        except Exception as store_lookup_err:
+            print(f"[CAM-WARN] Could not query SQLite for latest incident: {store_lookup_err}")
+
+    primary_ip = get_primary_ip()
+    active_tunnel = get_active_tunnel_url()
+    base_url = active_tunnel if active_tunnel else f"http://{primary_ip}:8080"
+    snapshot_url = f"{base_url}/recordings/snapshots/{snap_id}"
+    local_url = f"http://127.0.0.1:8080/recordings/snapshots/{snap_id}"
+    lan_url = f"http://{primary_ip}:8080/recordings/snapshots/{snap_id}"
+
+    if latest_incident_id:
+        for inc in recent_incidents:
+            if (inc.get("incident_id") or inc.get("id")) == latest_incident_id:
+                inc["snapshot_file"] = snap_id
+                inc["snapshot_url"] = snapshot_url
+                inc["local_snapshot_url"] = local_url
+                inc["lan_snapshot_url"] = lan_url
+                break
+        try:
+            incident_store.update_snapshot(
+                latest_incident_id,
+                snapshot_file=snap_id,
+                snapshot_url=snapshot_url,
+                local_url=local_url,
+                lan_url=lan_url,
+            )
+        except Exception as store_err:
+            print(f"[CAM-WARN] Could not persist snapshot to SQLite for {latest_incident_id}: {store_err}")
+
+    payload = {
+        "event_type": "snapshot_ready",
+        "device_id": device_id,
+        "incident_id": latest_incident_id,
+        "snapshot_file": snap_id,
+        "snapshot_url": snapshot_url,
+        "local_url": local_url,
+        "lan_url": lan_url,
+        "source": source,
+        "timestamp": datetime.now().strftime("%H:%M:%S"),
+    }
+    await broadcast_to_ui(payload)
+    print(f"[CAM] Successfully broadcast snapshot_ready to UI/Mobile: {snapshot_url} (local: {local_url})")
+    return payload
+
+
+def _on_usb_snapshot_received(device_id: str, jpeg_bytes: bytes):
+    global fastapi_event_loop
+    if fastapi_event_loop and fastapi_event_loop.is_running():
+        try:
+            asyncio.run_coroutine_threadsafe(
+                handle_received_snapshot(device_id, jpeg_bytes, source="USB"),
+                fastapi_event_loop
+            )
+        except Exception as e:
+            logger.error(f"[USB] Error scheduling handle_received_snapshot: {e}", exc_info=True)
+    else:
+        logger.error("[USB] Cannot dispatch snapshot: FastAPI main event loop is not running")
+
+
 def _verify_usb_credential(device_id: str, mac: Optional[str] = None) -> tuple:
     creds = load_device_credentials()
     if device_id not in creds:
@@ -568,6 +668,7 @@ usb_mgr = USBDeviceManager(
     on_device_update=_on_usb_device_update,
     on_audio_complete=_on_usb_audio_complete,
     verify_credential_fn=_verify_usb_credential,
+    on_snapshot_received=_on_usb_snapshot_received,
 )
 
 # --- PIN CONNECTION STATE & BLE RELAY TRACKING ---
@@ -3935,31 +4036,7 @@ async def pin_websocket_endpoint(websocket: WebSocket):
                 if next_expected_snapshot:
                     next_expected_snapshot = False
                     try:
-                        snap_id = f"snap_{device_id}_{int(time.time())}.jpg"
-                        snap_path = os.path.join(SNAPSHOTS_RECORDINGS_DIR, snap_id)
-                        with open(snap_path, "wb") as snap_file:
-                            snap_file.write(binary_data)
-                        print(f"[CAM] DANGER Snapshot saved to {snap_path} ({len(binary_data)} bytes)")
-                        
-                        latest_incident_id = registered_devices.get(device_id, {}).get("latest_incident_id", "")
-                        primary_ip = get_primary_ip()
-                        active_tunnel = get_active_tunnel_url()
-                        base_url = active_tunnel if active_tunnel else f"http://{primary_ip}:8080"
-                        snapshot_url = f"{base_url}/recordings/snapshots/{snap_id}"
-                        local_url = f"http://127.0.0.1:8080/recordings/snapshots/{snap_id}"
-                        lan_url = f"http://{primary_ip}:8080/recordings/snapshots/{snap_id}"
-
-                        await broadcast_to_ui({
-                            "event_type": "snapshot_ready",
-                            "device_id": device_id,
-                            "incident_id": latest_incident_id,
-                            "snapshot_file": snap_id,
-                            "snapshot_url": snapshot_url,
-                            "local_url": local_url,
-                            "lan_url": lan_url,
-                            "timestamp": datetime.now().strftime("%H:%M:%S")
-                        })
-                        print(f"[CAM] Successfully broadcast snapshot_ready to UI: {snapshot_url} (local: {local_url})")
+                        await handle_received_snapshot(device_id, binary_data, source="ESP32_DIRECT")
                     except Exception as snap_err:
                         print(f"[CAM] Error processing camera snapshot: {snap_err}")
                     continue

@@ -199,7 +199,7 @@ NEGATION_PATTERNS: List[re.Pattern] = [
     re.compile(
         r"\b(hindi|di|hinde)\s+(ki\s*ta|ka|ko|namin|nila|ko\s+siya)?\s*"
         r"(?:(kailanman|kahit\s+kailan)\s+)?"
-        r"(sasaktan|papatayin|pa\s*patayin|aawayin|bubugbugin|bubu?gbugin|susuntukin|sasapakin|tatadyakan|hihiwain|gagalawin|kukuhanin|kukunin)\b",
+        r"(sasaktan|papatayin|pa\s*patayin|aawayin|bubugbugin|bubu?gbugin|susuntukin|sasapakin|sasaksakin|babarilin|sasakalin|uupakan|tatadyakan|hihiwain|gagalawin|kukuhanin|kukunin)\b",
         re.IGNORECASE,
     ),
     re.compile(r"\b(hindi|di|hinde)\s+(ako|kami|namin)\s+(?:nila\s+|sila\s+)?(mananakit|mang-?aaway|magagalit|manununtok|mambubugbog)\b", re.IGNORECASE),
@@ -281,6 +281,10 @@ EXTORTION_PATTERNS: List[re.Pattern] = [
         r"(?:yang\s+|yung\s+|ang\s+)?(pera|baon|bawn|gamit|allowance|laman\s+ng\s+bulsa|barya)\b",
         re.IGNORECASE,
     ),
+    re.compile(r"\b(?:maglabas|labas|ilabas)\s+ka\s+ng\s+(?:pera|baon|bawn|allowance|barya)\b", re.IGNORECASE),
+    re.compile(r"\bholdap(?:\s+(?:'to|ito|to))?\b", re.IGNORECASE),
+    re.compile(r"\b(?:bayaran|babayaran)\s+mo\s+(?:ako|kami)\s+(?:kundi|kung\s+(?:hindi|di)|bag[oó]|or\s+else)\b", re.IGNORECASE),
+    re.compile(r"\bkung\s+(?:hindi|di)\s+ka\s+(?:magbabayad|magbayad|magbibigay|magbigay)\b", re.IGNORECASE),
     re.compile(r"\bmagbayad\s+ka\s+(?:ng\s+\w+\s+)?(sa\s*kin|sa\s+akin|sa\s+amin|araw-?araw)\b", re.IGNORECASE),
     re.compile(r"\bbayad\s+muna\s+bago\s+(?:ka\s+)?dumaan\b", re.IGNORECASE),
     re.compile(r"\bwag\s+kang\s+dadaan\s+dito\s+kung\s+walang?\s+bayad\b", re.IGNORECASE),
@@ -324,6 +328,11 @@ DIRECT_PHYSICAL_THREAT_PATTERNS: List[re.Pattern] = [
     re.compile(r"\b(sa\s*saksakin|ba\s*barilin|tatagpasin)\s+(ki\s*ta|ka)\b", re.IGNORECASE),
     re.compile(r"\bi\s*(?:will|'ll|m\s+gonna|am\s+going\s+to)\s+(?:stab|shoot|choke)\s+you\b", re.IGNORECASE),
     re.compile(r"\b(sa\s*sapakin|bu\s*bugbugin|su\s*suntukin|ta\s*tadyakan|u\s*upakan|sa\s*sakalin|i\s*papabugbog)\s+(ki\s*ta|ka|kayo)\b", re.IGNORECASE),
+    re.compile(
+        r"\bki\s*ta\s+(pa\s*patayin|sa\s*saksakin|ba\s*barilin|tatagpasin|ka\s*katayin|i\s*tutumba|"
+        r"sa\s*sapakin|bu\s*bugbugin|su\s*suntukin|ta\s*tadyakan|u\s*upakan|sa\s*sakalin|i\s*papabugbog)\b",
+        re.IGNORECASE,
+    ),
     re.compile(r"\b(ba\s*basagin|du\s*duguin)\s+(?:ko\s+)?(?:ang\s+|yang\s+)?(mukha|nguso|ulo|ilong)\s+mo\b", re.IGNORECASE),
     re.compile(r"\bi\s*(?:will|'ll|m\s+gonna|am\s+going\s+to)\s+(?:punch|beat\s+(?:you\s+up|the\s+\w+\s+out\s+of\s+you|you\s+to\s+death)|break\s+your\s+(?:face|nose|jaw))\b", re.IGNORECASE),
 ]
@@ -340,7 +349,7 @@ VERBAL_HARASSMENT_PATTERNS: List[re.Pattern] = [
     re.compile(r"\b(am)?(bobo|inutil|tanga|gago|pangit|siraulo)\s+(ka|mo)\b", re.IGNORECASE),
     re.compile(r"\b(tangina|putangina|putang\s+ina)\s+mo\b", re.IGNORECASE),
     re.compile(r"\bwala(?:ng)?\s+(?:kang|kayong)\s+(?:silbi|kwenta|kuwenta)\b", re.IGNORECASE),
-    re.compile(r"\bwalang\s+(?:silbi|kwenta|kuwenta)\s+(?:mo|ng\s+pamilya\s+mo)\b", re.IGNORECASE),
+    re.compile(r"\b(?:napaka\s*)?walang\s+(?:silbi|kwenta|kuwenta)\s+(?:ka|mo|kayo|nyo|ninyo|ng\s+pamilya\s+mo)\b", re.IGNORECASE),
     re.compile(r"\b(ang\s+(?:taba\s+taba|laki\s+ng\s+ilong|asim|baho|dumi\s+dumi|dami\s+mong\s+pimples|baduy)\s+mo|parang\s+baboy|mukha(?:ng)?\s+(?:ewan|basurahan))\b", re.IGNORECASE),
     re.compile(r"\b(kadiri\s+(?:ka|tignan)|nakakadiri\s+ka)\b", re.IGNORECASE),
     re.compile(r"\b(walang\s+may\s+gusto\s+sa'?yo|nobody\s+(?:likes|wants)\s+you|you\s+don'?t\s+belong\s+here|go\s+sit\s+by\s+yourself|alis\s+ka\s+na\s+sa\s+(?:table|upuan)|lumayas\s+ka\s+sa\s+upuan)\b", re.IGNORECASE),
@@ -411,7 +420,124 @@ UNTARGETED_PROFANITY_PATTERNS: List[re.Pattern] = [
     re.compile(r"\b(damn\s+it|shit|crap|fuck)\b", re.IGNORECASE),
 ]
 
-TARGET_PRONOUNS = {"ka", "mo", "ikaw", "kita", "sayo", "sa'yo", "kayo", "ninyo", "niyo", "you", "your", "u"}
+MIN_ESCALATION_BASE_SCORE = 4.0
+
+INANIMATE_TARGET_TERMS: Tuple[str, ...] = (
+    "exam", "exams", "quiz", "quizzes", "assignment", "assignments", "homework",
+    "project", "projects", "module", "modules", "subject", "subjects", "grade",
+    "grades", "test", "tests", "wifi", "wi-fi", "internet", "signal",
+    "connection", "data", "laro", "game", "games", "app", "apps", "phone",
+    "cellphone", "cp", "laptop", "pc", "computer", "charger", "mic",
+    "microphone", "traffic", "trapik", "system", "sistema", "website", "site",
+    "server", "portal", "link", "video", "movie", "pelikula", "palabas",
+    "kanta", "pagkain", "ulam", "kape", "panahon", "weather", "schedule",
+    "sched", "policy", "rules", "service", "serbisyo", "update", "patch",
+    "bug", "code", "printer", "aircon", r"electric\s+fan", "fan",
+)
+_INANIMATE_TARGET_GROUP = "|".join(INANIMATE_TARGET_TERMS)
+
+INANIMATE_FRUSTRATION_PATTERNS: List[re.Pattern] = [
+    re.compile(
+        r"\b(?:(?:napaka\s*|sobra(?:ng)?\s+|ang\s+)?"
+        r"(?:walang\s+(?:kwenta|kuwenta|silbi)|kwenta|kuwenta|silbi|bobo|tanga|inutil|bulok|basura|palpak|"
+        r"pangit|panget|bwisit|bwiset|badtrip|nakakainis|nakakaasar|nakakabwisit|"
+        r"useless|worthless|stupid|trash|garbage|broken|terrible|horrible|awful))"
+        r"\s+(?:naman\s+|talaga\s+|grabe\s+)?"
+        r"(?:ng|ang|yung|'yung|iyong|tong|itong|etong|yang|iyang|na|sa|this|that|the|my|our)\s+"
+        r"(?:[\w'-]+\s+){0,2}"
+        rf"(?:{_INANIMATE_TARGET_GROUP})\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:napaka\s*)?walang\s+(?:kwentang|kuwentang|silbing)\s+"
+        r"(?:[\w'-]+\s+){0,2}"
+        rf"(?:{_INANIMATE_TARGET_GROUP})\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        rf"\b(?:{_INANIMATE_TARGET_GROUP})\b"
+        r"(?:\s+(?:na\s+(?:to|ito|'to|yan|iyan)|dito|namin|natin|ko|is|was|are|so|really|super|ang|ay|naman|talaga)){0,4}\s+"
+        r"(?:(?:napaka\s*)?walang\s+(?:kwenta|kuwenta|silbi)|useless|worthless|trash|garbage|bulok|basura|palpak)\b",
+        re.IGNORECASE,
+    ),
+]
+
+
+def _is_inanimate_frustration(text_lower: str) -> bool:
+    return any(pat.search(text_lower) for pat in INANIMATE_FRUSTRATION_PATTERNS)
+
+
+PAYMENT_TERM_RE = re.compile(
+    r"\b(bayad|ibabayad|babayaran|pambayad|bayaran|magbayad|nagbayad|pera|baon|bawn|barya|allowance)\b",
+    re.IGNORECASE,
+)
+BENIGN_PAYMENT_CONTEXT_RE = re.compile(
+    r"\b(project|projects|fee|fees|ambagan|contribution|contributions|pamasahe|canteen|utang|sukli|ticket|tickets|print|printing|tuition|xerox)\b",
+    re.IGNORECASE,
+)
+COERCION_ULTIMATUM_RE = re.compile(
+    r"\b(kundi|or\s+else|kung\s+(?:hindi|di)\s+ka\s+(?:magbabayad|magbayad|magbibigay|magbigay)|holdap|malalagot|lagot|aabangan|sasapakin|bubugbugin|susuntukin|sasaktan|papatayin)\b",
+    re.IGNORECASE,
+)
+SPEAKER_TAKING_RE = re.compile(
+    r"\b(akin\s+na|sa\s*kin|sa\s+akin|sa\s+amin|bayaran\s+mo\s+(?:ako|kami)|bigyan\s+mo\s+ko)\b",
+    re.IGNORECASE,
+)
+EXTORTION_DEMAND_OR_COERCION_RE = re.compile(
+    r"\b(akin\s+na|ibigay|ilabas|maglabas|iabot|dalhin|bigyan|give\s+me|hand\s+over|cough\s+up|pay\s+up|holdap|kundi|or\s+else|kung\s+(?:hindi|di)|araw-?araw|bago\s+(?:ka\s+)?dumaan)\b",
+    re.IGNORECASE,
+)
+BENIGN_PAYMENT_QUESTION_PATTERNS: List[re.Pattern] = [
+    re.compile(
+        r"\b(?:magkano|mag-?kano)\s+(?:ba\s+|na\s+|ang\s+|yung\s+|ung\s+)?(?:i?babayad|bayad|babayaran|pambayad|ambagan|fee|pera|pamasahe|utang|sukli)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:kailan|kelan|saan)\s+(?:ba\s+)?(?:yung\s+|ang\s+|mag-?babayad|i?babayad|bayad)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:nagbayad|bayad)\s+ka\s+na\s+ba\b",
+        re.IGNORECASE,
+    ),
+]
+THIRD_PARTY_PAYMENT_PATTERNS: List[re.Pattern] = [
+    re.compile(
+        r"\b(?:bayad|ibabayad|babayaran|pambayad|pera|sukli|utang)\s+(?:mo|ko|natin|namin)?\s*"
+        r"sa\s+(?:kanya|kanila|teacher|ma'am|sir|tindera|tindahan|canteen|driver|kuya|ate|classmate|treasurer)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bsa\s+(?:kanya|kanila)\s+(?:na\s+)?(?:yung|ang|lang)?\s*(?:bayad|ibabayad|babayaran|pambayad|pera|sukli)\b",
+        re.IGNORECASE,
+    ),
+]
+
+
+def _detect_benign_payment_context(text_lower: str) -> Optional[str]:
+    """Return a descriptive reason when payment/money words appear in a benign non-extortion context."""
+    if COERCION_ULTIMATUM_RE.search(text_lower) or SPEAKER_TAKING_RE.search(text_lower):
+        return None
+    if any(pat.search(text_lower) for pat in EXTORTION_PATTERNS):
+        return None
+    if any(pat.search(text_lower) for pat in BENIGN_PAYMENT_QUESTION_PATTERNS):
+        return "Non-coercive payment inquiry without extortion demand"
+    if any(pat.search(text_lower) for pat in THIRD_PARTY_PAYMENT_PATTERNS):
+        return "Third-party payment reminder directed away from speaker"
+    if PAYMENT_TERM_RE.search(text_lower) and BENIGN_PAYMENT_CONTEXT_RE.search(text_lower):
+        return "Neutral or school-fee payment context without coercion"
+    return None
+
+
+def _has_extortion_demand_or_coercion(text_lower: str) -> bool:
+    """True only when an explicit taking/demand verb, coercion, or ultimatum is present."""
+    if _detect_benign_payment_context(text_lower):
+        return False
+    if any(pat.search(text_lower) for pat in EXTORTION_PATTERNS):
+        return True
+    return bool(EXTORTION_DEMAND_OR_COERCION_RE.search(text_lower) or COERCION_ULTIMATUM_RE.search(text_lower))
+
+TARGET_PRONOUNS = {"ka", "kang", "mo", "mong", "ikaw", "kita", "sayo", "sa'yo", "kayo", "kayong", "ninyo", "niyo", "you", "your", "u"}
 
 IMMEDIATE_TIME_MARKERS = [r"\bngayon\s+na\b", r"\bdito\s+mismo\b", r"\bright\s+now\b", r"\bthis\s+instant\b", r"\bngayon\b"]
 FUTURE_SPECIFIC_MARKERS = [r"\bmamaya\b", r"\bpagkatapos\s+ng\s+klase\b", r"\bsa\s+labas\b", r"\bsa\s+gate\b", r"\blater\b", r"\bafter\s+school\b", r"\bafter\s+class\b"]
@@ -419,6 +545,38 @@ CONDITIONAL_TIME_MARKERS = [r"\bsa\s+susunod\b", r"\bpag\s+nagkita\b", r"\bnext\
 
 LOCATION_RE = re.compile(r"\b(gate|labas|classroom|canteen|banyo|hallway|school|locker)\b", re.IGNORECASE)
 WEAPON_RE = re.compile(r"\b(kutsilyo|baril|patalim|bote|knife|gun)\b", re.IGNORECASE)
+
+BENIGN_TAGALOG_QUESTION_START_RE = re.compile(
+    r"^(?:anong|ano|saan|kailan|sino|kamusta|kumusta)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_benign_tagalog_question(text_lower: str) -> bool:
+    """True for neutral everyday Tagalog questions free of threat/harassment/profanity cues."""
+    stripped = text_lower.lstrip(" \"'.,!?-")
+    if not BENIGN_TAGALOG_QUESTION_START_RE.match(stripped):
+        return False
+    if (
+        HOSTILE_CORROBORATION_RE.search(text_lower)
+        or RHETORICAL_ASSAULT_RE.search(text_lower)
+        or REPORTED_HARM_VERB_RE.search(text_lower)
+        or COERCION_ULTIMATUM_RE.search(text_lower)
+        or WEAPON_RE.search(text_lower)
+    ):
+        return False
+    for pattern_group in (
+        DIRECT_PHYSICAL_THREAT_PATTERNS,
+        VERBAL_HARASSMENT_PATTERNS,
+        EXTORTION_PATTERNS,
+        COERCION_PATTERNS,
+        INDIRECT_INTIMIDATION_PATTERNS,
+        UNTARGETED_PROFANITY_PATTERNS,
+        IDENTITY_SENSITIVE_PATTERNS,
+    ):
+        if any(pat.search(text_lower) for pat in pattern_group):
+            return False
+    return True
 
 # BERT label mapping aligned with securelinkdb/dataset.csv and securelink_final_model
 BERT_LABEL_TO_INTENT: Dict[int, Tuple[ThreatIntent, ThreatType, str]] = {
@@ -639,6 +797,8 @@ class DeviceIncidentTracker:
                 recent_discomfort = True
             if stmt.score >= 4.0:
                 hostile_count += 1
+            if stmt.score < MIN_ESCALATION_BASE_SCORE or stmt.category == "Conversational":
+                continue
             if stmt.intent in (ThreatIntent.VERBAL_HARASSMENT, ThreatIntent.BULLYING):
                 harassment_count += 1
                 if not stmt.is_split_chunk:
@@ -755,7 +915,7 @@ class ContextEngine:
         escalation_window_seconds: float = 600.0,
         episode_gap_seconds: float = 20.0,
         chunk_continuation_window_seconds: float = 9.5,
-        bert_confidence_threshold: float = 0.65,
+        bert_confidence_threshold: float = 0.70,
         bert_max_length: int = 128,
     ):
         self.bert_model = bert_model
@@ -858,7 +1018,8 @@ class ContextEngine:
         has_discomfort = self._clause_has_any(text_lower, DISCOMFORT_STOP_PATTERNS)
         is_banter = (not recent_discomfort) and self._detect_banter_context(text_lower)
         has_identity = self._clause_has_any(text_lower, IDENTITY_SENSITIVE_PATTERNS)
-        has_hostile_corr = bool(HOSTILE_CORROBORATION_RE.search(text_lower))
+        is_inanimate_frustration = _is_inanimate_frustration(text_lower)
+        has_hostile_corr = bool(HOSTILE_CORROBORATION_RE.search(text_lower)) and not is_inanimate_frustration
 
         # Inspect each clause independently so modifiers in clause 1 cannot hide threats in clause 2
         clause_phys = False
@@ -1111,6 +1272,27 @@ class ContextEngine:
                 has_modifier=True,
             )
 
+        # Priority 13B: Non-directed frustration aimed explicitly at an inanimate target/object
+        if is_inanimate_frustration:
+            flags.append("Non-directed frustration directed at inanimate target/object")
+            return _RuleSignals(
+                intent=ThreatIntent.ORDINARY_CONVERSATION,
+                threat_type=ThreatType.NONE,
+                risk_flags=flags,
+                has_modifier=True,
+            )
+
+        # Priority 13C: Benign payment / school-fee / third-party payment reminders
+        benign_payment_reason = _detect_benign_payment_context(text_lower)
+        if benign_payment_reason:
+            flags.append(benign_payment_reason)
+            return _RuleSignals(
+                intent=ThreatIntent.ORDINARY_CONVERSATION,
+                threat_type=ThreatType.NONE,
+                risk_flags=flags,
+                has_modifier=True,
+            )
+
         # Priority 14: Explicitly ambiguous / context-insufficient utterances -> AMBIGUOUS_CONTEXT + review
         for pat, desc in AMBIGUOUS_PHRASE_PATTERNS:
             if pat.search(text_lower):
@@ -1154,6 +1336,20 @@ class ContextEngine:
                 intent=ThreatIntent.ORDINARY_CONVERSATION,
                 threat_type=ThreatType.NONE,
                 risk_flags=flags,
+            )
+
+        # Priority 15B: Neutral everyday Tagalog questions with zero threat/harassment/profanity cues
+        if (
+            not has_discomfort
+            and not has_hostile_corr
+            and _is_benign_tagalog_question(text_lower)
+        ):
+            flags.append("Benign Tagalog question without threat, harassment, or profanity cues")
+            return _RuleSignals(
+                intent=ThreatIntent.ORDINARY_CONVERSATION,
+                threat_type=ThreatType.NONE,
+                risk_flags=flags,
+                has_modifier=True,
             )
 
         return _RuleSignals(
@@ -1236,6 +1432,7 @@ class ContextEngine:
         self,
         sig: _RuleSignals,
         bert_res: Dict[str, Any],
+        text: str = "",
     ) -> Tuple[_RuleSignals, float, bool]:
         """
         Fuse rule signals with TagalogBERT output.
@@ -1268,6 +1465,24 @@ class ContextEngine:
         ):
             sig.risk_flags.append(f"Protective linguistic modifier retained alongside TagalogBERT label={label}")
             return sig, conf, False
+
+        # Require explicit demand, coercion, or taking verbs before semantic EXTORTION (label=2) fires
+        text_lower = text.lower().strip()
+        if (
+            sig.intent == ThreatIntent.ORDINARY_CONVERSATION
+            and int(label) == 2
+            and text_lower
+            and PAYMENT_TERM_RE.search(text_lower)
+            and not _has_extortion_demand_or_coercion(text_lower)
+        ):
+            sig.intent = ThreatIntent.AMBIGUOUS_CONTEXT
+            sig.threat_type = ThreatType.NONE
+            sig.review_hint = True
+            sig.ambiguity_reason = "Payment mention lacks explicit demand, coercion, or taking verb."
+            sig.risk_flags.append(
+                f"TagalogBERT EXTORTION (label=2, conf={conf:.2f}) downgraded to review: no demand/coercion verb"
+            )
+            return sig, conf, True
 
         # Upgrade unpatterned ordinary utterances when BERT has high semantic confidence
         if sig.intent == ThreatIntent.ORDINARY_CONVERSATION and label in (1, 2, 3):
@@ -1483,6 +1698,12 @@ class ContextEngine:
                 category = "Verbal Harassment"
                 explanation = "Direct personal insults, exclusion, or derogatory slurs targeting another individual."
                 response = "Notify educator/prefect of verbal bullying for behavioral intervention."
+            elif _is_inanimate_frustration(text_lower):
+                base_score = 1.5
+                category = "Conversational"
+                explanation = "Non-directed frustration aimed at an inanimate target or object."
+                response = "No action required. Normal background monitoring."
+                risk_flags.append("Dampened inanimate-target frustration")
             else:
                 base_score = 5.5 if HOSTILE_CORROBORATION_RE.search(text_lower) else 2.8
                 category = "Verbal Harassment" if base_score >= 4.0 else "Conversational"
@@ -1501,11 +1722,21 @@ class ContextEngine:
             human_review = True
 
         elif intent == ThreatIntent.EXTORTION:
-            base_score = 6.5
-            category = "Extortion / Demand"
-            explanation = "Coercive demand for money, allowance, or food under threat of harm."
-            response = "High-priority school alert: report to campus prefect for immediate investigation."
-            human_review = True
+            text_lower = text.lower()
+            if _detect_benign_payment_context(text_lower) and not any(
+                pat.search(text_lower) for pat in EXTORTION_PATTERNS
+            ):
+                base_score = 1.5
+                category = "Conversational"
+                explanation = "Benign payment or fee conversation without coercion or extortion demand."
+                response = "No action required. Normal background monitoring."
+                risk_flags.append("Dampened benign payment/fee context")
+            else:
+                base_score = 6.5
+                category = "Extortion / Demand"
+                explanation = "Coercive demand for money, allowance, or food under threat of harm."
+                response = "High-priority school alert: report to campus prefect for immediate investigation."
+                human_review = True
 
         elif intent == ThreatIntent.DIRECT_THREAT:
             if threat_type == ThreatType.PHYSICAL_VIOLENCE:
@@ -1568,32 +1799,44 @@ class ContextEngine:
             int(escalation_metrics.get("intimidation_non_split_count", 0)),
         )
 
-        if incoming_is_split and intent in (
-            ThreatIntent.VERBAL_HARASSMENT,
-            ThreatIntent.EXTORTION,
-            ThreatIntent.COERCION,
-        ):
-            risk_flags.append("Grouped within active conversation episode (split-stream protection)")
-        elif incoming_is_split and intent == ThreatIntent.DIRECT_THREAT and threat_type == ThreatType.SOCIAL_INTIMIDATION:
-            risk_flags.append("Grouped within active conversation episode (split-stream protection)")
-        else:
-            if intent == ThreatIntent.VERBAL_HARASSMENT:
-                if harass_trigger_count >= 2:
-                    score = max(score, 7.2)
-                    category = "Escalated Harassment"
-                    risk_flags.append(f"Repeated verbal harassment across {harass_trigger_count + 1} episodes")
-                elif harass_trigger_count == 1:
-                    score = max(score, 6.5)
-                    risk_flags.append("Repeated verbal harassment episode in window")
-            elif intent == ThreatIntent.EXTORTION:
-                if extort_trigger_count >= 1:
-                    score = max(score, 7.5)
-                    risk_flags.append(f"Repeated extortion across {extort_trigger_count + 1} episodes")
-            elif intent == ThreatIntent.DIRECT_THREAT and threat_type == ThreatType.SOCIAL_INTIMIDATION:
-                if intim_trigger_count >= 1:
-                    score = max(score, 7.6)
-                    category = "Escalated Intimidation"
-                    risk_flags.append(f"Repeated indirect intimidation across {intim_trigger_count + 1} episodes")
+        eligible_for_escalation = (
+            base_score >= MIN_ESCALATION_BASE_SCORE
+            and category != "Conversational"
+            and intent in (
+                ThreatIntent.VERBAL_HARASSMENT,
+                ThreatIntent.EXTORTION,
+                ThreatIntent.COERCION,
+                ThreatIntent.DIRECT_THREAT,
+            )
+        )
+
+        if eligible_for_escalation:
+            if incoming_is_split and intent in (
+                ThreatIntent.VERBAL_HARASSMENT,
+                ThreatIntent.EXTORTION,
+                ThreatIntent.COERCION,
+            ):
+                risk_flags.append("Grouped within active conversation episode (split-stream protection)")
+            elif incoming_is_split and intent == ThreatIntent.DIRECT_THREAT and threat_type == ThreatType.SOCIAL_INTIMIDATION:
+                risk_flags.append("Grouped within active conversation episode (split-stream protection)")
+            else:
+                if intent == ThreatIntent.VERBAL_HARASSMENT:
+                    if harass_trigger_count >= 2:
+                        score = max(score, 7.2)
+                        category = "Escalated Harassment"
+                        risk_flags.append(f"Repeated verbal harassment across {harass_trigger_count + 1} episodes")
+                    elif harass_trigger_count == 1:
+                        score = max(score, 6.5)
+                        risk_flags.append("Repeated verbal harassment episode in window")
+                elif intent == ThreatIntent.EXTORTION:
+                    if extort_trigger_count >= 1:
+                        score = max(score, 7.5)
+                        risk_flags.append(f"Repeated extortion across {extort_trigger_count + 1} episodes")
+                elif intent == ThreatIntent.DIRECT_THREAT and threat_type == ThreatType.SOCIAL_INTIMIDATION:
+                    if intim_trigger_count >= 1:
+                        score = max(score, 7.6)
+                        category = "Escalated Intimidation"
+                        risk_flags.append(f"Repeated indirect intimidation across {intim_trigger_count + 1} episodes")
 
         # Hard Safety Boundaries & Caps (NEVER weaken emergency safeguards)
         # 1. Non-physical, humor-masked, semantic-only, and ambiguous events CANNOT trigger DANGER (>= 8.0)
@@ -1682,7 +1925,7 @@ class ContextEngine:
 
         # Stage 2B: Active TagalogBERT Semantic Inference + Confidence-Gated Fusion
         bert_res = self.predict_transformer(text)
-        signals, model_conf, semantic_cap = self._fuse_with_transformer(signals, bert_res)
+        signals, model_conf, semantic_cap = self._fuse_with_transformer(signals, bert_res, text=text)
 
         # Stage 3: Context Extraction
         context = self.extract_context(

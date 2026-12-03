@@ -39,7 +39,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
               ),
               const SizedBox(width: 10),
               Text(
-                existing == null ? 'Add Wi-Fi Checkpoint' : 'Edit Wi-Fi Checkpoint',
+                existing == null ? 'Add Wi-Fi Network' : 'Edit Wi-Fi Network',
                 style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800),
               ),
             ],
@@ -53,8 +53,8 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                   controller: nameCtrl,
                   style: const TextStyle(color: Colors.white, fontSize: 14),
                   decoration: InputDecoration(
-                    labelText: 'Checkpoint Friendly Name',
-                    hintText: 'e.g. Science Wing AP',
+                    labelText: 'Network Name',
+                    hintText: 'e.g. Home Wi-Fi',
                     labelStyle: TextStyle(color: Colors.white.withValues(alpha: 0.6)),
                     filled: true,
                     fillColor: Colors.white.withValues(alpha: 0.05),
@@ -67,7 +67,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                   style: const TextStyle(color: Colors.white, fontSize: 14),
                   decoration: InputDecoration(
                     labelText: 'Wi-Fi Network SSID',
-                    hintText: 'Campus-SSID',
+                    hintText: 'My-WiFi-SSID',
                     prefixIcon: const Icon(Icons.wifi_rounded, color: MobileDesignSystem.primaryGreen, size: 18),
                     labelStyle: TextStyle(color: Colors.white.withValues(alpha: 0.6)),
                     filled: true,
@@ -81,7 +81,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                   obscureText: true,
                   style: const TextStyle(color: Colors.white, fontSize: 14),
                   decoration: InputDecoration(
-                    labelText: 'Wi-Fi Password / WPA2 Key',
+                    labelText: 'Wi-Fi Password',
                     hintText: '••••••••',
                     prefixIcon: const Icon(Icons.password_rounded, color: MobileDesignSystem.primaryGreen, size: 18),
                     labelStyle: TextStyle(color: Colors.white.withValues(alpha: 0.6)),
@@ -95,8 +95,8 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                   controller: ipCtrl,
                   style: const TextStyle(color: Colors.white, fontSize: 14),
                   decoration: InputDecoration(
-                    labelText: 'AI Server Target IP',
-                    hintText: '10.28.20.28',
+                    labelText: 'Server Address',
+                    hintText: '192.168.1.10',
                     prefixIcon: const Icon(Icons.dns_rounded, color: MobileDesignSystem.primaryGreen, size: 18),
                     labelStyle: TextStyle(color: Colors.white.withValues(alpha: 0.6)),
                     filled: true,
@@ -110,7 +110,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                   keyboardType: TextInputType.number,
                   style: const TextStyle(color: Colors.white, fontSize: 14),
                   decoration: InputDecoration(
-                    labelText: 'AI Server Port',
+                    labelText: 'Server Port',
                     hintText: '8080',
                     prefixIcon: const Icon(Icons.numbers_rounded, color: MobileDesignSystem.primaryGreen, size: 18),
                     labelStyle: TextStyle(color: Colors.white.withValues(alpha: 0.6)),
@@ -122,7 +122,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                 const SizedBox(height: 12),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Set as Default Campus AP', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                  title: const Text('Default Wi-Fi', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
                   value: isDefault,
                   activeThumbColor: MobileDesignSystem.primaryGreen,
                   onChanged: (v) => setDlgState(() => isDefault = v),
@@ -156,7 +156,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     backgroundColor: const Color(0xFF131722),
-                    content: Text('Checkpoint "${chk.name}" saved.'),
+                    content: Text('Saved Wi-Fi "${chk.name}".'),
                   ),
                 );
               },
@@ -165,7 +165,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
-              child: const Text('Save Checkpoint', style: TextStyle(fontWeight: FontWeight.w700)),
+              child: const Text('Save Wi-Fi', style: TextStyle(fontWeight: FontWeight.w700)),
             ),
           ],
         ),
@@ -213,7 +213,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                 ],
               ),
               const SizedBox(height: 16),
-              const Text('Select Target Pins for OTA Wi-Fi Provisioning:', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600)),
+              const Text('Update Pin Wi-Fi:', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600)),
               const SizedBox(height: 10),
               GestureDetector(
                 onTap: () => setSheetState(() => selectedTarget = 'ALL'),
@@ -248,14 +248,14 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             const Text(
-                              'All Active Smart Pins (Fleet Broadcast)',
+                              'All Connected Pins',
                               style: TextStyle(
                                   color: Colors.white,
                                   fontSize: 13,
                                   fontWeight: FontWeight.w700),
                             ),
                             Text(
-                              'Broadcast new credentials to ${activePins.length} currently connected badge(s)',
+                              'Send new Wi-Fi credentials to ${activePins.length} connected pin(s)',
                               style: TextStyle(
                                   color: Colors.white.withValues(alpha: 0.5),
                                   fontSize: 11),
@@ -335,12 +335,12 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         backgroundColor: const Color(0xFF131722),
-                        content: Text('Deploying "${chk.name}" to $selectedTarget over WebSocket...'),
+                        content: Text('Updating Wi-Fi "${chk.name}" on $selectedTarget...'),
                       ),
                     );
                   },
                   icon: const Icon(Icons.send_rounded, size: 18),
-                  label: const Text('Deploy Wi-Fi Over-The-Air', style: TextStyle(fontWeight: FontWeight.w800)),
+                  label: const Text('Update Pin Wi-Fi', style: TextStyle(fontWeight: FontWeight.w800)),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: MobileDesignSystem.primaryGreen,
                     foregroundColor: Colors.white,
@@ -373,11 +373,11 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
               child: const Icon(Icons.wifi_off_rounded, color: MobileDesignSystem.statusDanger, size: 22),
             ),
             const SizedBox(width: 12),
-            const Text('Forget Wi-Fi on Pins?', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700)),
+            const Text('Reset Pin Wi-Fi?', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700)),
           ],
         ),
         content: Text(
-          'This dispatches CMD:FORGET_WIFI to all active pins. They will clear saved Wi-Fi from NVS Flash and start their local "SecureLink-Setup" AP portal (192.168.4.1) for direct pairing.',
+          'This clears saved Wi-Fi networks on your connected pins and starts "SecureLink-Setup" mode (192.168.4.1) so you can pair them with a new network.',
           style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 12.5),
         ),
         actions: [
@@ -392,7 +392,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(
                   backgroundColor: Color(0xFF131722),
-                  content: Text('CMD:FORGET_WIFI dispatched. Pins entering Setup Portal.'),
+                  content: Text('Reset Pin Wi-Fi sent. Pins are entering setup mode.'),
                 ),
               );
             },
@@ -401,7 +401,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
               foregroundColor: Colors.white,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             ),
-            child: const Text('Reset & Forget', style: TextStyle(fontWeight: FontWeight.w700)),
+            child: const Text('Reset Pin Wi-Fi', style: TextStyle(fontWeight: FontWeight.w700)),
           ),
         ],
       ),
@@ -413,7 +413,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
     final checkpoints = widget.service.checkpoints;
     final currentSsid = widget.service.devices.isNotEmpty
         ? widget.service.devices.first.network
-        : 'Campus Wi-Fi';
+        : 'Wi-Fi';
 
     return RefreshIndicator(
       color: MobileDesignSystem.primaryGreen,
@@ -424,7 +424,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
       child: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         children: [
-          // Current Fleet Network Card
+          // Active Wi-Fi Card
           MobileGlassCard(
             padding: const EdgeInsets.all(16),
             child: Row(
@@ -445,7 +445,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Active Fleet Wi-Fi',
+                        'Active Pin Wi-Fi',
                         style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 11),
                       ),
                       const SizedBox(height: 2),
@@ -455,8 +455,16 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Server: ${widget.service.host}:${widget.service.port}',
-                        style: TextStyle(color: MobileDesignSystem.primaryGreen.withValues(alpha: 0.85), fontSize: 10.5, fontWeight: FontWeight.w600),
+                        widget.service.isConnected
+                            ? 'Server: ${widget.service.host}:${widget.service.port}'
+                            : 'Server offline — your Pin will record locally and sync when reconnected.',
+                        style: TextStyle(
+                          color: widget.service.isConnected
+                              ? MobileDesignSystem.primaryGreen.withValues(alpha: 0.85)
+                              : MobileDesignSystem.statusWarning,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ],
                   ),
@@ -480,18 +488,18 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
 
           const SizedBox(height: 18),
 
-          // Checkpoints Section Header
+          // Saved Wi-Fi Section Header
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'Campus Wi-Fi Checkpoints (${checkpoints.length})',
+                'Saved Wi-Fi Networks (${checkpoints.length})',
                 style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w800),
               ),
               ElevatedButton.icon(
                 onPressed: () => _showAddEditCheckpointDialog(),
                 icon: const Icon(Icons.add_rounded, size: 16),
-                label: const Text('Add AP', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                label: const Text('Add Wi-Fi', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: MobileDesignSystem.primaryGreen,
                   foregroundColor: Colors.white,
@@ -504,7 +512,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
 
           const SizedBox(height: 10),
 
-          // Real Checkpoints List or Clean Empty State
+          // Real Saved Networks List or Clean Empty State
           if (checkpoints.isEmpty)
             MobileGlassCard(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
@@ -513,12 +521,12 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                   const Icon(Icons.wifi_find_rounded, color: Colors.white30, size: 36),
                   const SizedBox(height: 12),
                   const Text(
-                    'No Campus Checkpoints Loaded',
+                    'No Saved Wi-Fi Networks',
                     style: TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Tap "Add AP" above to save your school or campus Wi-Fi network credentials for over-the-air deployment to your smart badges.',
+                    'Tap "Add Wi-Fi" above to save Wi-Fi networks and send them to your connected pins.',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 11.5, height: 1.4),
                   ),
@@ -600,7 +608,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text('Server Target: ${chk.serverIp}:${chk.serverPort}', style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 10)),
+                            Text('Server Address: ${chk.serverIp}:${chk.serverPort}', style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 10)),
                             const Text('WPA2-PSK', style: TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.w600)),
                           ],
                         ),
@@ -611,7 +619,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                         child: ElevatedButton.icon(
                           onPressed: () => _showDeployTargetDialog(chk),
                           icon: const Icon(Icons.send_rounded, size: 15),
-                          label: const Text('Deploy Checkpoint to Pins', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                          label: const Text('Update Pin Wi-Fi', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: MobileDesignSystem.primaryGreen,
                             foregroundColor: Colors.white,
@@ -628,7 +636,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
 
           const SizedBox(height: 14),
 
-          // Emergency Reset / Forget Wi-Fi Card
+          // Reset / Forget Wi-Fi Card
           MobileGlassCard(
             backgroundColor: MobileDesignSystem.statusDanger.withValues(alpha: 0.06),
             border: Border.all(color: MobileDesignSystem.statusDanger.withValues(alpha: 0.25)),
@@ -640,12 +648,12 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                   children: [
                     Icon(Icons.settings_backup_restore_rounded, color: Color(0xFFFF5E72), size: 20),
                     SizedBox(width: 8),
-                    Text('Emergency Hotspot Portal Reset', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w800)),
+                    Text('Reset Pin Wi-Fi', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w800)),
                   ],
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Clears saved Wi-Fi credentials on all pins and puts them into captive portal setup mode ("SecureLink-Setup" AP at 192.168.4.1).',
+                  'Clears saved Wi-Fi networks on connected pins and starts "SecureLink-Setup" mode (192.168.4.1) for fresh Wi-Fi pairing.',
                   style: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 11),
                 ),
                 const SizedBox(height: 12),
@@ -654,7 +662,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                   child: OutlinedButton.icon(
                     onPressed: _confirmForgetWifi,
                     icon: const Icon(Icons.wifi_off_rounded, size: 14),
-                    label: const Text('Reset Fleet to Setup AP (Forget Wi-Fi)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                    label: const Text('Reset Pin Wi-Fi', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: const Color(0xFFFF5E72),
                       side: BorderSide(color: const Color(0xFFFF5E72).withValues(alpha: 0.4)),

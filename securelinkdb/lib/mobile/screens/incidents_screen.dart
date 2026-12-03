@@ -46,16 +46,10 @@ class _IncidentsScreenState extends State<IncidentsScreen> {
     }
 
     // Resolve URL to current live server endpoint (Cloudflare tunnel or LAN host)
-    String resolvedUrl = audioUrl;
-    final baseHttp = widget.service.baseHttpUrl;
-    if (resolvedUrl.contains('127.0.0.1') || resolvedUrl.contains('localhost')) {
-      final path = resolvedUrl.replaceFirst(RegExp(r'https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?'), '');
-      resolvedUrl = '$baseHttp$path';
-    } else if (resolvedUrl.startsWith('/')) {
-      resolvedUrl = '$baseHttp$resolvedUrl';
-    } else if (!resolvedUrl.startsWith('http://') && !resolvedUrl.startsWith('https://')) {
-      resolvedUrl = '$baseHttp/recordings/audio/$resolvedUrl';
-    }
+    final resolvedUrl = widget.service.resolveMediaUrl(
+      audioUrl,
+      fallbackPath: '/recordings/audio/$audioUrl',
+    );
 
     if (_currentlyPlayingId == incidentId && _playerState == PlayerState.playing) {
       await _audioPlayer.pause();
@@ -487,7 +481,7 @@ class _IncidentsScreenState extends State<IncidentsScreen> {
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(11),
                         child: Image.network(
-                          inc.snapshotUrl!,
+                          widget.service.resolveMediaUrl(inc.snapshotUrl),
                           fit: BoxFit.cover,
                           loadingBuilder: (context, child, loadingProgress) {
                             if (loadingProgress == null) return child;
@@ -520,7 +514,7 @@ class _IncidentsScreenState extends State<IncidentsScreen> {
                         children: [
                           Icon(Icons.videocam_rounded, size: 28, color: const Color(0xFFFF4D67).withValues(alpha: 0.7)),
                           const SizedBox(height: 4),
-                          const Text('OV2640 DANGER SNAPSHOT CAPTURED', style: TextStyle(color: Colors.white70, fontSize: 9.5, fontWeight: FontWeight.w600)),
+                          const Text('Danger Snapshot Captured', style: TextStyle(color: Colors.white70, fontSize: 9.5, fontWeight: FontWeight.w600)),
                           const SizedBox(height: 2),
                           Text('Triggered automatically by DANGER grade speech', style: TextStyle(color: Colors.white.withValues(alpha: 0.3), fontSize: 7.5)),
                         ],
