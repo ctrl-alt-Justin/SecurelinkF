@@ -14,14 +14,17 @@
 **/securelink_tagalogbert/
 **/securelink_final_model/
 **/checkpoint-*/
+securelinkdb/models/
 
 # -------------------------------------------------------------------------
-# 2. Audio Recordings, Local Incident Databases & Dumps (Privacy & Binaries)
+# 2. Audio/Video Recordings, Live Captures & Local Incident Databases
 # -------------------------------------------------------------------------
 recordings/
 **/recordings/
 recordings_review/
 **/recordings_review/
+Video Recordings Simulation/
+eval/live_audio_captures/
 /securelinkdb/.usb_audio_diagnostics/
 /securelinkdb/ab_samples/
 *.db
@@ -33,6 +36,13 @@ securelinkdb/incidents.db*
 *.pcm
 *.wav
 *.mp3
+*.m4a
+*.ogg
+*.flac
+*.mp4
+*.mov
+*.mkv
+*.avi
 
 # -------------------------------------------------------------------------
 # 3. Flutter & Dart Build Artifacts & Caches
@@ -56,10 +66,18 @@ build/
 *.map.json
 
 # -------------------------------------------------------------------------
-# 4. Python Environment & Bytecode
+# 4. Python Environment, Bytecode & Local Runtime State/Credentials
 # -------------------------------------------------------------------------
 tunnel_config.json
 **/tunnel_config.json
+device_credentials.json
+**/device_credentials.json
+mobile_devices.json
+**/mobile_devices.json
+active_pairing_codes.json
+**/active_pairing_codes.json
+checkpoints.json
+**/checkpoints.json
 __pycache__/
 **/__pycache__/
 *.py[cod]
@@ -71,7 +89,16 @@ ENV/
 *.log
 
 # -------------------------------------------------------------------------
-# 5. IDE, Editor & OS Files
+# 5. Compiled Binaries, Installers, Archives & Shortcuts
+# -------------------------------------------------------------------------
+*.apk
+*.aab
+*.exe
+*.zip
+*.lnk
+
+# -------------------------------------------------------------------------
+# 6. IDE, Editor & OS Files
 # -------------------------------------------------------------------------
 .idea/
 **/.idea/
@@ -85,8 +112,11 @@ Thumbs.db
 desktop.ini
 
 # -------------------------------------------------------------------------
-# 6. Local Scratch & Backup Files
+# 7. Local Scratch & Backup Files
 # -------------------------------------------------------------------------
+scratch/
+**/scratch/
+tmp_trainer/
 servercopy.py
 *.bak
 *.tmp

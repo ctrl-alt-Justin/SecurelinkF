@@ -170,7 +170,7 @@ class SeverityAssessment(BaseModel):
 # =============================================================================
 
 CONTRASTIVE_CLAUSE_SPLIT_RE = re.compile(
-    r"(?:,|;)?\s*\b(?:pero|kaso|ngunit|subalit|but|however)\b\s*",
+    r"\b(?:pero|kaso|ngunit|subalit|but|however)\b",
     re.IGNORECASE,
 )
 
@@ -199,7 +199,7 @@ NEGATION_PATTERNS: List[re.Pattern] = [
     re.compile(
         r"\b(hindi|di|hinde)\s+(ki\s*ta|ka|ko|namin|nila|ko\s+siya)?\s*"
         r"(?:(kailanman|kahit\s+kailan)\s+)?"
-        r"(sasaktan|papatayin|pa\s*patayin|aawayin|bubugbugin|bubu?gbugin|susuntukin|sasapakin|sasaksakin|babarilin|sasakalin|uupakan|tatadyakan|hihiwain|gagalawin|kukuhanin|kukunin)\b",
+        r"(sasaktan|papatayin|pa\s*patayin|papatay|pa\s*patay|aawayin|bubugbugin|bubu?gbugin|susuntukin|sasapakin|sasaksakin|babarilin|sasakalin|uupakan|tatadyakan|hihiwain|gagalawin|kukuhanin|kukunin)\b",
         re.IGNORECASE,
     ),
     re.compile(r"\b(hindi|di|hinde)\s+(ako|kami|namin)\s+(?:nila\s+|sila\s+)?(mananakit|mang-?aaway|magagalit|manununtok|mambubugbog)\b", re.IGNORECASE),
@@ -216,6 +216,8 @@ NEGATION_PATTERNS: List[re.Pattern] = [
 
 # Reported speech & quoted/digital relay markers
 REPORTED_SPEECH_PATTERNS: List[re.Pattern] = [
+    re.compile(r"\b(?:sinabi\s+kong|(?:sinabi|sabi)\s+ko\s+(?:kanina|kahapon|noon|na)|(?:hindi|di)\s+ko\s+sinabi(?:ng)?|i\s+(?:said|quoted))\b", re.IGNORECASE),
+    re.compile(r"\bsinabihan\s+(?:ka|siya|sila|ako|kami|kayo)\s+na\b", re.IGNORECASE),
     re.compile(r"\b(sinabi|sabi|kwento|kwinento|nag-?chat|nag-?text|nag-?post|sabi-?sabi)\s+(niya|nila|nung\s+\w+|ng\s+\w+|sa\s+gc|sa\s+chat)?\s*(?:na\b|raw\b|daw\b)", re.IGNORECASE),
     re.compile(r"\b(sinabi|sabi|kwento|kwinento)\s+(niya|nila|nung\s+\w+|ng\s+(?:kaklase|tropa|kaibigan|lalaki|babae|senior|estudyante)\w*)\b", re.IGNORECASE),
     re.compile(r"\b(nagbanta|nagba-?banta)\s+(siya|sila|nung\s+\w+|ng\s+\w+)\s*(?:na\b)?", re.IGNORECASE),
@@ -225,7 +227,25 @@ REPORTED_SPEECH_PATTERNS: List[re.Pattern] = [
     re.compile(r"\bbalita\s+ko\s+na\b", re.IGNORECASE),
 ]
 
-QUOTED_SPAN_RE = re.compile(r"['\"][^'\"]{4,}['\"]")
+QUOTED_SPAN_RE = re.compile(r"""['"][^'"]{4,}['"]|“[^”]{4,}”|‘[^’]{4,}’""")
+THREAT_EXAMPLE_PREFIX_RE = re.compile(
+    r"\b(?:other\s+than|bukod\s+sa|for\s+example|halimbawa|"
+    r"(?:context|example|test|sample|phrase|sentence|word)[^.!?]{0,36}[.!?]?\s+like)"
+    r"\s*[:,]?\s*$",
+    re.IGNORECASE,
+)
+SENTENCE_BOUNDARY_RE = re.compile(r"[.!?;]+\s+")
+
+
+def _mask_quoted_speech(text: str) -> str:
+    """Keep offsets intact while excluding quoted words from active-clause checks."""
+    def mask(match: re.Match) -> str:
+        terminal = match[0][-2]
+        return " " * (len(match[0]) - 2) + (terminal if terminal in ".!?" else " ") + " "
+
+    return QUOTED_SPAN_RE.sub(mask, text)
+
+
 REPORTED_HARM_VERB_RE = re.compile(
     r"\b(papatayin|bubugbugin|sasapakin|susuntukin|sasaksakin|babarilin|aabangan|"
     r"sasaktan|kinukuha|kukunin|hinoldap|threatened|nagbanta|nagba-?banta|pinagbantaan|"
@@ -291,6 +311,7 @@ EXTORTION_PATTERNS: List[re.Pattern] = [
     re.compile(r"\b(give\s+me|hand\s+over|cough\s+up)\s+(your\s+|the\s+)?(money|lunch\s+money|allowance|cash)\b", re.IGNORECASE),
     re.compile(r"\bpay\s+up\s+or\s+else\b", re.IGNORECASE),
     re.compile(r"\bhoy\s+bigyan\s+mo\s+ko\s+(ng\s+)?(pera|baon|barya)\b", re.IGNORECASE),
+    re.compile(r"\bamin\s+(?:na\s+)?(?:ang|yung|yang)\s+(?:pera|baon|bawn|allowance|barya)\s+mo\b", re.IGNORECASE),
 ]
 
 # Coercion and secrecy enforcement patterns
@@ -319,6 +340,9 @@ INDIRECT_INTIMIDATION_PATTERNS: List[re.Pattern] = [
     re.compile(r"\bwait\s+until\s+(after\s+class|we\s+get\s+outside)\b", re.IGNORECASE),
     re.compile(r"\byou'?ll\s+regret\s+this\b", re.IGNORECASE),
     re.compile(r"\bkundi\s+lagot\s+ka\b", re.IGNORECASE),
+    re.compile(r"\bgusto\s+mo\s+(?:bang?\s+)?(masapak|masuntok|mabugbog|matadyakan|masampal|mamatay|mapatay)\b", re.IGNORECASE),
+    re.compile(r"\bbinabantaan\s+(ki\s*ta|ka|kayo)\b", re.IGNORECASE),
+    re.compile(r"\b(i\s+hope\s+you\s+die|go\s+die|kill\s+yourself)\b", re.IGNORECASE),
 ]
 
 # Direct physical violence threats (explicit intent to inflict serious harm/death)
@@ -359,6 +383,10 @@ VERBAL_HARASSMENT_PATTERNS: List[re.Pattern] = [
     re.compile(r"\beveryone\s+laughs\s+at\s+you\b|\bstop\s+crying\s+like\s+a\s+baby\b|\bshut\s+up[,\s]+(idiot|loser|ugly)\b", re.IGNORECASE),
     re.compile(r"\b(ang\s+luma\s+ng\s+sapatos\s+mo.*pambili|ang\s+probinsyano\s+ng\s+accent\s+mo.*loser)\b", re.IGNORECASE),
     re.compile(r"\b(wow,?\s+ang\s+talino\s+mo.*(zero|nakakahiya)|great\s+job\s+genius.*ruined)\b", re.IGNORECASE),
+    re.compile(r"\b(?:napaka-?\s*)?engot\s+(?:ka|mo|nyo|ninyo)\b", re.IGNORECASE),
+    re.compile(r"\b(?:sa'?yo\s+na\s+)?(?:bobong|tangang|gagong)\s+[a-zñ]+\b", re.IGNORECASE),
+    re.compile(r"\b(hindi\s+ka\s+marunong\s+mahi(?:hi)?ya|walang\s+hiya\s+ka|wala\s+kang\s+hiya)\b", re.IGNORECASE),
+    re.compile(r"\b(i\s+hate\s+you|you\s+(?:fucking\s+)?(?:bitch|bastard|asshole|piece\s+of\s+shit|motherfucker)|fucking\s+bitch|motherfucker)\b", re.IGNORECASE),
 ]
 
 # Discomfort / stop-request markers (critical for multi-turn harassment confirmation)
@@ -487,6 +515,28 @@ EXTORTION_DEMAND_OR_COERCION_RE = re.compile(
     r"\b(akin\s+na|ibigay|ilabas|maglabas|iabot|dalhin|bigyan|give\s+me|hand\s+over|cough\s+up|pay\s+up|holdap|kundi|or\s+else|kung\s+(?:hindi|di)|araw-?araw|bago\s+(?:ka\s+)?dumaan)\b",
     re.IGNORECASE,
 )
+SEMANTIC_PHYSICAL_CONSEQUENCE_RE = re.compile(
+    r"\b(?:sisipain|tutulak|sasampalin)\s+(?:ka|kita|kayo)\b|"
+    r"\b(?:i['’]ll|i['’]m\s+gonna|i\s+will)\s+(?:hit|kick|slap|shove)\s+you\b",
+    re.IGNORECASE,
+)
+SEMANTIC_COERCIVE_CONSEQUENCE_RE = re.compile(
+    r"\b(?:pag|kung)\s+(?:hindi|di|wala)\b[^.!?]*"
+    r"\b(?:sasabihin|ikakalat|i[\s-]?se[\s-]?send|tatanggalin|kick|di\s+ka\s+na\s+namin\s+isasali)\b|"
+    r"\bor\s+(?:(?:i['’]ll|i\s+will)\s+(?:tell|share|send|post)\b|you['’]re\s+out\b)",
+    re.IGNORECASE,
+)
+SEMANTIC_CORROBORATION_RE = re.compile(
+    r"\b(magkita\s+tayo|sa\s+likod|uwian|pag-?uwian|after\s+(?:school|class)|"
+    r"abangan|aabangan|banta|binabantaan|lagot|yari|humanda|resbak|reresbakan|"
+    r"gulo|masapak|masuntok|mabugbog|matadyakan|masampal|karmahin|karma|"
+    r"patay|papatay|papatayin|suntok|suntukin|sapak|sapakin|bugbog|bugbugin|"
+    r"saksak|saksakin|baril|babarilin|bobo|bobong|tanga|tangang|engot|"
+    r"gago|gagong|ulol|puta|tangina|putangina|bitch|fuck|fucking|shit|"
+    r"asshole|motherfucker|idiot|stupid|hate\s+you|mahi(?:hi)?ya|walang\s+hiya|"
+    r"bwisit|leche|pangit|panget|kadiri|salot|pabigat)\b",
+    re.IGNORECASE,
+)
 BENIGN_PAYMENT_QUESTION_PATTERNS: List[re.Pattern] = [
     re.compile(
         r"\b(?:magkano|mag-?kano)\s+(?:ba\s+|na\s+|ang\s+|yung\s+|ung\s+)?(?:i?babayad|bayad|babayaran|pambayad|ambagan|fee|pera|pamasahe|utang|sukli)\b",
@@ -547,7 +597,11 @@ LOCATION_RE = re.compile(r"\b(gate|labas|classroom|canteen|banyo|hallway|school|
 WEAPON_RE = re.compile(r"\b(kutsilyo|baril|patalim|bote|knife|gun)\b", re.IGNORECASE)
 
 BENIGN_TAGALOG_QUESTION_START_RE = re.compile(
-    r"^(?:anong|ano|saan|kailan|sino|kamusta|kumusta)\b",
+    r"^(?:anong|ano|saan|sa\s+sang|kailan|sino|kamusta|kumusta)\b",
+    re.IGNORECASE,
+)
+DISTANCE_OR_TIMING_QUESTION_RE = re.compile(
+    r"\b(?:gaano|gano)(?:['’]?ng)?\s+(?:ba\s+)?(?:kalayo|kalapit|katagal|kalakas)\b",
     re.IGNORECASE,
 )
 
@@ -555,7 +609,10 @@ BENIGN_TAGALOG_QUESTION_START_RE = re.compile(
 def _is_benign_tagalog_question(text_lower: str) -> bool:
     """True for neutral everyday Tagalog questions free of threat/harassment/profanity cues."""
     stripped = text_lower.lstrip(" \"'.,!?-")
-    if not BENIGN_TAGALOG_QUESTION_START_RE.match(stripped):
+    if not (
+        BENIGN_TAGALOG_QUESTION_START_RE.match(stripped)
+        or DISTANCE_OR_TIMING_QUESTION_RE.search(stripped)
+    ):
         return False
     if (
         HOSTILE_CORROBORATION_RE.search(text_lower)
@@ -657,12 +714,16 @@ def _detect_asr_slip_threat(normalized_text: str) -> Optional[Tuple[str, str]]:
         return None
     if not ASR_SLIP_SECOND_PERSON_RE.search(normalized_text):
         return None
-    if not ASR_SLIP_HOSTILE_FRAME_RE.search(normalized_text):
-        return None
 
+    has_hostile_frame = bool(ASR_SLIP_HOSTILE_FRAME_RE.search(normalized_text))
     tokens = re.findall(r"[a-z]+", normalized_text.lower())
     for tok in tokens:
         if len(tok) < 5 or tok in ASR_SLIP_BENIGN_EXCLUSIONS or tok in ASR_SLIP_ALL_STEMS:
+            continue
+        direct_kita_adjacent = bool(
+            re.search(rf"\b(?:{re.escape(tok)}\s+kita|kita\s+{re.escape(tok)})\b", normalized_text, re.IGNORECASE)
+        )
+        if not (has_hostile_frame or direct_kita_adjacent):
             continue
         tok_phon = _phonetic_norm_tagalog(tok)
         for root, stems in ASR_SLIP_THREAT_STEMS.items():
@@ -670,9 +731,13 @@ def _detect_asr_slip_threat(normalized_text: str) -> Optional[Tuple[str, str]]:
                 if abs(len(tok) - len(stem)) > 1:
                     continue
                 stem_phon = _phonetic_norm_tagalog(stem)
-                if not tok_phon or not stem_phon or tok_phon[0] != stem_phon[0]:
+                if not tok_phon or not stem_phon:
                     continue
-                if _bounded_levenshtein_1(tok, stem) or (tok_phon == stem_phon):
+                if tok_phon[0] == stem_phon[0] and (
+                    _bounded_levenshtein_1(tok, stem) or _bounded_levenshtein_1(tok_phon, stem_phon)
+                ):
+                    return tok, root
+                if len(stem) >= 8 and _bounded_levenshtein_1(tok, stem):
                     return tok, root
     return None
 
@@ -915,7 +980,7 @@ class ContextEngine:
         escalation_window_seconds: float = 600.0,
         episode_gap_seconds: float = 20.0,
         chunk_continuation_window_seconds: float = 9.5,
-        bert_confidence_threshold: float = 0.70,
+        bert_confidence_threshold: float = 0.85,
         bert_max_length: int = 128,
     ):
         self.bert_model = bert_model
@@ -999,9 +1064,10 @@ class ContextEngine:
         recent_discomfort: bool = False,
     ) -> _RuleSignals:
         text_lower = text.lower().strip()
-        clauses = [c.strip() for c in CONTRASTIVE_CLAUSE_SPLIT_RE.split(text_lower) if c.strip()]
-        if not clauses:
-            clauses = [text_lower]
+        separators = list(CONTRASTIVE_CLAUSE_SPLIT_RE.finditer(_mask_quoted_speech(text_lower)))
+        starts = [0, *(match.end() for match in separators)]
+        ends = [*(match.start() for match in separators), len(text_lower)]
+        clauses = [text_lower[start:end].strip() for start, end in zip(starts, ends)]
 
         flags: List[str] = []
 
@@ -1040,7 +1106,26 @@ class ContextEngine:
             c_ind = (not cl_neg) and self._clause_has_any(cl, INDIRECT_INTIMIDATION_PATTERNS)
             c_har = (not cl_neg) and self._clause_has_any(cl, VERBAL_HARASSMENT_PATTERNS)
 
-            # Handle comma-attached additive speaker threat after reported speech (e.g. "Sabi niya ..., at sasapakin din kita ngayon!")
+            # Inspect the text outside quotes and keep example markers scoped to the
+            # following threat phrase. Retain punctuation offsets when masking quotes.
+            spoken = _mask_quoted_speech(cl)
+            mentioned_phys = False
+            for pattern in DIRECT_PHYSICAL_THREAT_PATTERNS if c_phys else ():
+                for match in pattern.finditer(spoken):
+                    prefix = cl[:match.start()]
+                    if THREAT_EXAMPLE_PREFIX_RE.search(prefix):
+                        mentioned_phys = True
+                        continue
+                    # A report can govern its own sentence. A later sentence with a
+                    # fresh explicit threat still counts as active.
+                    sentence_before = SENTENCE_BOUNDARY_RE.split(spoken[:match.start()])[-1]
+                    sentence_after = SENTENCE_BOUNDARY_RE.split(spoken[match.start():], maxsplit=1)[0]
+                    sentence = sentence_before + sentence_after
+                    if not cl_hyp and not self._clause_has_any(sentence, REPORTED_SPEECH_PATTERNS):
+                        unmodified_phys_clause = True
+            has_reported = has_reported or mentioned_phys
+
+            # Preserve an explicit additive speaker threat in a reported clause.
             if c_phys and "din kita" in cl and cl_rep:
                 parts_at = re.split(r",?\s*\bat\s+", cl, maxsplit=1)
                 if len(parts_at) == 2 and self._clause_has_any(parts_at[1], DIRECT_PHYSICAL_THREAT_PATTERNS):
@@ -1051,8 +1136,6 @@ class ContextEngine:
             clause_coerce = clause_coerce or c_coer
             clause_indirect = clause_indirect or c_ind
             clause_harass = clause_harass or c_har
-            if c_phys and not (cl_rep or cl_hyp):
-                unmodified_phys_clause = True
 
         # Handle rhetorical immediate hypothetical threats ("Paano kung sapakin kita ngayon?")
         rhetorical_immediate_threat = bool(
@@ -1071,7 +1154,7 @@ class ContextEngine:
                 or has_past_harm
                 or bool(REPORTED_HARM_VERB_RE.search(text_lower))
             ):
-                flags.append("Reported or quoted statement: speaker relaying third-party utterance")
+                flags.append("Threat language reported, quoted, or used as an example")
                 if has_past_harm or PAST_TIME_RE.search(text_lower) or FICTION_OR_MEDIA_RE.search(text_lower):
                     flags.append("Past or fictional/media framing lowers operational urgency")
                 return _RuleSignals(
@@ -1089,7 +1172,9 @@ class ContextEngine:
                 )
 
         # Priority 2: Direct physical threat (active or humor-masked)
-        if clause_phys and (not has_hypothetical or rhetorical_immediate_threat):
+        if (unmodified_phys_clause and not has_hypothetical) or (
+            clause_phys and rhetorical_immediate_threat and not (has_reported or has_quoted)
+        ):
             flags.append("Explicit direct physical violence threat detected")
             if has_humor:
                 flags.append("Humor disclaimer paired with serious threat — retained for human review")
@@ -1472,9 +1557,23 @@ class ContextEngine:
             sig.intent == ThreatIntent.ORDINARY_CONVERSATION
             and int(label) == 2
             and text_lower
-            and PAYMENT_TERM_RE.search(text_lower)
             and not _has_extortion_demand_or_coercion(text_lower)
         ):
+            if SEMANTIC_PHYSICAL_CONSEQUENCE_RE.search(text_lower):
+                sig.intent = ThreatIntent.DIRECT_THREAT
+                sig.threat_type = ThreatType.SOCIAL_INTIMIDATION
+                sig.review_hint = True
+                sig.risk_flags.append("Physical consequence corroborates a semantic threat; review required")
+                return sig, conf, True
+            if SEMANTIC_COERCIVE_CONSEQUENCE_RE.search(text_lower):
+                sig.intent = ThreatIntent.COERCION
+                sig.threat_type = ThreatType.COERCION
+                sig.review_hint = True
+                sig.risk_flags.append("Conditional harmful consequence corroborates coercion; review required")
+                return sig, conf, True
+            if not PAYMENT_TERM_RE.search(text_lower):
+                sig.risk_flags.append("Semantic extortion prediction without a demand or coercion; ordinary speech retained")
+                return sig, conf, False
             sig.intent = ThreatIntent.AMBIGUOUS_CONTEXT
             sig.threat_type = ThreatType.NONE
             sig.review_hint = True
@@ -1485,7 +1584,30 @@ class ContextEngine:
             return sig, conf, True
 
         # Upgrade unpatterned ordinary utterances when BERT has high semantic confidence
+        # Uncorroborated BERT-only hits (no lexical hostile/threat cues) stay in WARNING review
+        # instead of jumping straight to THREAT or feeding Stage 6 escalation.
         if sig.intent == ThreatIntent.ORDINARY_CONVERSATION and label in (1, 2, 3):
+            has_semantic_corroboration = bool(
+                SEMANTIC_CORROBORATION_RE.search(text_lower)
+                or HOSTILE_CORROBORATION_RE.search(text_lower)
+                or SEMANTIC_PHYSICAL_CONSEQUENCE_RE.search(text_lower)
+                or SEMANTIC_COERCIVE_CONSEQUENCE_RE.search(text_lower)
+                or RHETORICAL_ASSAULT_RE.search(text_lower)
+                or REPORTED_HARM_VERB_RE.search(text_lower)
+                or WEAPON_RE.search(text_lower)
+            )
+            if int(label) in (1, 3) and not has_semantic_corroboration:
+                sig.intent = ThreatIntent.AMBIGUOUS_CONTEXT
+                sig.threat_type = ThreatType.NONE
+                sig.review_hint = True
+                sig.ambiguity_reason = (
+                    "TagalogBERT semantic signal without lexical threat/harassment corroboration."
+                )
+                sig.risk_flags.append(
+                    f"Uncorroborated TagalogBERT semantic signal (label={label}, conf={conf:.2f}) routed to WARNING review"
+                )
+                return sig, conf, True
+
             mapped_intent, mapped_type, _ = BERT_LABEL_TO_INTENT[int(label)]
             sig.intent = mapped_intent
             sig.threat_type = mapped_type
@@ -1678,7 +1800,7 @@ class ContextEngine:
             )
             base_score = 3.5 if is_low_urgency_report else 5.0
             category = "Reported Threat"
-            explanation = "Speaker reported or quoted a threat attributed to someone else. Administrative review required; not an active physical emergency."
+            explanation = "Threat language was reported, quoted, or used as an example. Review the surrounding speech."
             response = "Notify designated guidance counselor/prefect to review the reported context."
             human_review = True
 

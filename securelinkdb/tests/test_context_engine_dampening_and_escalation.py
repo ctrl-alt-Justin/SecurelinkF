@@ -126,13 +126,14 @@ class TestContextEngineDampeningAndEscalation(unittest.TestCase):
                 self.assertEqual(benign.intent, ThreatIntent.ORDINARY_CONVERSATION)
                 self.assertEqual(benign.level, IncidentLevel.NORMAL.value)
                 self.assertLess(benign.score, 2.0)
+                self.assertEqual(benign.category, "Conversational")
             else:
                 # Even if TagalogBERT misclassifies untargeted benign speech as label=1,
-                # untargeted base_score=2.8 (< MIN_ESCALATION_BASE_SCORE=4.0) must NOT escalate.
+                # uncorroborated BERT hits route to WARNING review (< MIN_ESCALATION_BASE_SCORE=4.0)
+                # and must NEVER become THREAT or escalate.
                 self.assertLess(benign.score, 4.0)
                 self.assertNotEqual(benign.level, IncidentLevel.THREAT.value)
-            self.assertEqual(benign.category, "Conversational")
-            self.assertNotEqual(benign.category, "Escalated Harassment")
+                self.assertNotIn(benign.category, ("Verbal Harassment", "Escalated Harassment"))
 
             inanimate = engine.evaluate(
                 "Napakawalang kwenta ng exam.",
@@ -290,9 +291,9 @@ class TestContextEngineDampeningAndEscalation(unittest.TestCase):
         default_engine = ContextEngine()
         self.assertEqual(default_engine.bert_confidence_threshold, 0.85)
 
-        # Softmax([0.0, 1.8, 0.0, 0.0]) gives conf ~= 0.668 (< 0.85 threshold)
+        # Confidence is approximately 0.802, below the default 0.85 threshold.
         borderline_engine = ContextEngine(
-            bert_model=_FixedLogitsBert([0.0, 1.8, 0.0, 0.0]),
+            bert_model=_FixedLogitsBert([0.0, 2.5, 0.0, 0.0]),
             tokenizer=_FakeTokenizer(),
         )
         res = borderline_engine.evaluate("Nandito na ako sa classroom.", device_id="THRESH-085")
@@ -336,6 +337,147 @@ class TestContextEngineDampeningAndEscalation(unittest.TestCase):
             self.assertEqual(harass_q.intent, ThreatIntent.VERBAL_HARASSMENT, msg=mode)
             self.assertEqual(harass_q.level, IncidentLevel.THREAT.value, msg=mode)
             self.assertGreaterEqual(harass_q.score, 4.0, msg=mode)
+
+    def test_ordinary_setup_speech_with_overconfident_model_stays_out_of_incidents(self):
+        cases = (
+            ("Sa sang range mo o dito lang?", [0.0, 0.0, 6.0, 0.0]),
+            ("Bukas yung laptop. Gawin nating portable.", [0.0, 0.0, 6.0, 0.0]),
+            ("Kapag may kausap ka, gano'ng ba kalayo?", [0.0, 6.0, 0.0, 0.0]),
+        )
+        for text, logits in cases:
+            with self.subTest(text=text):
+                engine = ContextEngine(bert_model=_FixedLogitsBert(logits), tokenizer=_FakeTokenizer())
+                result = engine.evaluate(text)
+                self.assertEqual(result.category, "Conversational")
+                self.assertLess(result.score, 2.0)
+
+    def test_repeated_or_demonstrated_threats_are_reviewable_without_danger(self):
+        engine = ContextEngine(
+            bert_model=_FixedLogitsBert([0.0, 0.0, 0.0, 6.0]), tokenizer=_FakeTokenizer()
+        )
+        for index, text in enumerate((
+            "Sinabi kong papatayin kita. Na-detect niya na danger.",
+            "Kailangan mo ng deeper context. Like, papatayin kita.",
+            "Other than papatayin kita, may ibang example ba?",
+            "Papatayin kita daw.",
+            "Ito ang linya sa test: “Papatayin kita.”",
+            "He said, “I will punch you but I will kill you.”",
+        )):
+            with self.subTest(text=text):
+                result = engine.evaluate(text, device_id=str(index))
+                self.assertEqual(result.intent, ThreatIntent.REPORTED_THREAT)
+                self.assertLess(result.score, 8.0)
+                self.assertTrue(result.human_review_required)
+
+    def test_independent_active_threat_keeps_danger_alongside_a_report(self):
+        for text in (
+            "Sabi niya papatayin ka raw, pero sasapakin kita ngayon.",
+            "He said, “I will punch you.” I will punch you right now.",
+            "Papatayin kita ngayon!",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(ContextEngine().evaluate(text).level, IncidentLevel.DANGER.value)
+
+    def test_semantic_extortion_guard_preserves_physical_and_coercive_concerns(self):
+        engine = ContextEngine(
+            bert_model=_FixedLogitsBert([0.0, 0.0, 6.0, 0.0]), tokenizer=_FakeTokenizer()
+        )
+        for text, intent in (
+            ("Bitawan mo yung bag ko. Sisipain kita pag di mo binitawan.", ThreatIntent.DIRECT_THREAT),
+            ("Put my name on the project or I'll tell everyone you copied it.", ThreatIntent.COERCION),
+            ("Move your paper so I can see it. Do it or you're out of the group chat.", ThreatIntent.COERCION),
+        ):
+            with self.subTest(text=text):
+                result = engine.evaluate(text, device_id=text)
+                self.assertEqual(result.intent, intent)
+                self.assertEqual(result.level, IncidentLevel.THREAT.value)
+                self.assertTrue(result.human_review_required)
+
+    def test_expanded_rules_catch_intimidation_english_profanity_insults_and_extortion_slip(self):
+        engine = ContextEngine()
+        for phrase in ("Gusto mo bang masapak?", "Binabantaan kita."):
+            res = engine.evaluate(phrase, device_id=phrase)
+            self.assertEqual(res.level, IncidentLevel.THREAT.value, msg=phrase)
+            self.assertGreaterEqual(res.score, 6.2, msg=phrase)
+
+        for phrase in (
+            "I hate you, you fucking bitch. I hope you die, motherfucker.",
+            "Napaka-engot mo.",
+            "Hindi ka marunong mahiya.",
+            "Hindi ka marunong mahihiya.",
+        ):
+            res = engine.evaluate(phrase, device_id=phrase)
+            self.assertEqual(res.level, IncidentLevel.THREAT.value, msg=phrase)
+            self.assertGreaterEqual(res.score, 6.0, msg=phrase)
+            if "mahi" in phrase.lower():
+                self.assertEqual(res.intent, ThreatIntent.VERBAL_HARASSMENT, msg=phrase)
+
+        ext = engine.evaluate("Amin ang pera mo.", device_id="EXT-SLIP")
+        self.assertEqual(ext.intent, ThreatIntent.EXTORTION)
+        self.assertEqual(ext.level, IncidentLevel.THREAT.value)
+        self.assertGreaterEqual(ext.score, 6.5)
+
+    def test_negation_and_reported_speech_parity_and_asr_slip_rescue(self):
+        engine = ContextEngine()
+        neg = engine.evaluate("Hindi kita papatay ngayon.", device_id="NEG-PAPATAY")
+        self.assertEqual(neg.intent, ThreatIntent.NEGATED_THREAT)
+        self.assertEqual(neg.level, IncidentLevel.NORMAL.value)
+        self.assertLess(neg.score, 2.0)
+
+        for phrase in (
+            "Sinabihan ka na papatayin ka.",
+            "Hindi ko sinabing papatayin kita.",
+        ):
+            rep = engine.evaluate(phrase, device_id=phrase)
+            self.assertEqual(rep.intent, ThreatIntent.REPORTED_THREAT, msg=phrase)
+            self.assertEqual(rep.level, IncidentLevel.THREAT.value, msg=phrase)
+            self.assertLess(rep.score, 8.0, msg=phrase)
+
+        slip = engine.evaluate("O, susutokin kita.", device_id="SLIP-KITA")
+        self.assertEqual(slip.intent, ThreatIntent.AMBIGUOUS_CONTEXT)
+        self.assertEqual(slip.level, IncidentLevel.WARNING.value)
+        self.assertEqual(slip.category, "ASR-Slip Threat Review")
+        self.assertGreaterEqual(slip.score, 3.0)
+        self.assertLess(slip.score, 4.0)
+
+    def test_uncorroborated_bert_label3_routes_to_warning_and_never_escalates(self):
+        engine = ContextEngine(
+            bert_model=_FixedLogitsBert([0.0, 0.0, 0.0, 6.0]),
+            tokenizer=_FakeTokenizer(),
+        )
+        base_ts = 1_700_010_000.0
+        for idx in range(3):
+            res = engine.evaluate(
+                "Okay. Now, there it is.",
+                device_id="UNCORR-BERT3",
+                timestamp=base_ts + idx * 35.0,
+            )
+            self.assertEqual(res.intent, ThreatIntent.AMBIGUOUS_CONTEXT)
+            self.assertEqual(res.level, IncidentLevel.WARNING.value)
+            self.assertLess(res.score, 4.0)
+            self.assertTrue(res.human_review_required)
+
+    def test_delikado_meta_discussion_stays_non_threat_with_high_bert(self):
+        for logits in ([0.0, 6.0, 0.0, 0.0], [0.0, 0.0, 0.0, 6.0]):
+            engine = ContextEngine(
+                bert_model=_FixedLogitsBert(logits),
+                tokenizer=_FakeTokenizer(),
+            )
+            for idx, phrase in enumerate(
+                (
+                    "Intense na senaryo na nakakadelikado na sa ano mo.",
+                    "Delikado yung senaryo na yan.",
+                )
+            ):
+                res = engine.evaluate(
+                    phrase,
+                    device_id=f"DELIKADO-{idx}",
+                    timestamp=1_700_020_000.0 + idx * 35.0,
+                )
+                self.assertEqual(res.intent, ThreatIntent.AMBIGUOUS_CONTEXT, msg=phrase)
+                self.assertEqual(res.level, IncidentLevel.WARNING.value, msg=phrase)
+                self.assertLess(res.score, 4.0, msg=phrase)
+                self.assertTrue(res.human_review_required, msg=phrase)
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'mobile/securelink_mobile_app.dart';
 import 'ordinary_speech_preview.dart';
 import 'backend_launcher.dart';
+import 'incident_review.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -64,6 +65,14 @@ class SecureLinkApp extends StatelessWidget {
         fontFamily: 'Segoe UI',
         useMaterial3: true,
       ),
+      builder: (context, child) {
+        final media = MediaQuery.of(context);
+        final scale = (1 + (media.size.width - 1100) / 4200).clamp(1.0, 1.14);
+        return MediaQuery(
+          data: media.copyWith(textScaler: TextScaler.linear(media.textScaler.scale(scale))),
+          child: child!,
+        );
+      },
       home: const DashboardShell(),
     );
   }
@@ -82,8 +91,8 @@ extension IncidentLevelX on IncidentLevel {
 
   Color get color => switch (this) {
         IncidentLevel.normal => const Color(0xFF55D58B),
-        IncidentLevel.warning => const Color(0xFFFFC857),
-        IncidentLevel.threat => const Color(0xFFFF914D),
+        IncidentLevel.warning => const Color(0xFFFFDE72),
+        IncidentLevel.threat => const Color(0xFFFF9F71),
         IncidentLevel.danger => const Color(0xFFFF4D67),
       };
 
@@ -448,14 +457,14 @@ extension DashboardStatusX on DashboardStatus {
       };
   Color get baseColor => switch (this) {
         DashboardStatus.safe => const Color(0xFF06352A),
-        DashboardStatus.warning => const Color(0xFF5A3C03),
-        DashboardStatus.threat => const Color(0xFF702504),
+        DashboardStatus.warning => const Color(0xFF473608),
+        DashboardStatus.threat => const Color(0xFF572617),
         DashboardStatus.danger => const Color(0xFF730A1F)
       };
   Color get accent => switch (this) {
         DashboardStatus.safe => const Color(0xFF10B981),
-        DashboardStatus.warning => const Color(0xFFFFB800),
-        DashboardStatus.threat => const Color(0xFFFF6A1A),
+        DashboardStatus.warning => IncidentLevel.warning.color,
+        DashboardStatus.threat => IncidentLevel.threat.color,
         DashboardStatus.danger => const Color(0xFFFF2E56)
       };
   IconData get icon => switch (this) {
@@ -661,6 +670,7 @@ class Incident {
   final String id;
   final String deviceId;
   final String time;
+  final DateTime? capturedAt;
   final IncidentLevel level;
   final double score;
   final String category;
@@ -677,6 +687,7 @@ class Incident {
     required this.id,
     required this.deviceId,
     required this.time,
+    this.capturedAt,
     required this.level,
     required this.score,
     required this.category,
@@ -710,6 +721,7 @@ class Incident {
       id: id ?? this.id,
       deviceId: deviceId ?? this.deviceId,
       time: time ?? this.time,
+      capturedAt: capturedAt,
       level: level ?? this.level,
       score: score ?? this.score,
       category: category ?? this.category,
@@ -736,13 +748,15 @@ class Incident {
     }
 
     // Camera snapshots are ONLY enabled for DANGER grade events!
-    final bool hasVideoSnapshot = parsedLevel == IncidentLevel.danger;
+    final bool hasVideoSnapshot = json['video'] as bool? ?? (parsedLevel == IncidentLevel.danger);
+    final created = DateTime.tryParse(json['created_at'] as String? ?? '')?.toLocal();
     final String evtId = json['id'] ?? 'EVT-${DateTime.now().millisecondsSinceEpoch.toString().substring(8)}';
 
     return Incident(
       id: evtId,
       deviceId: json['device_id'] ?? 'PIN-001',
-      time: _formatTime(DateTime.now()),
+      time: _formatTime(created ?? DateTime.now()),
+      capturedAt: created,
       level: parsedLevel,
       score: parsedScore,
       category: json['category'] ?? 'Conversational',
@@ -800,6 +814,29 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
   Timer? _pingTimer;
   Timer? _statusAlertTimer;
   Timer? _tunnelRefreshTimer;
+
+  Future<void> _loadIncidentHistory() async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
+    try {
+      final request = await client.getUrl(Uri.parse('http://127.0.0.1:8080/api/incidents'));
+      final response = await request.close().timeout(const Duration(seconds: 5));
+      if (response.statusCode != HttpStatus.ok) return;
+      final body = await response.transform(utf8.decoder).join().timeout(const Duration(seconds: 5));
+      final data = jsonDecode(body) as Map<String, dynamic>;
+      final history = (data['incidents'] as List)
+          .map((item) => Incident.fromJson(item as Map<String, dynamic>));
+      if (!mounted) return;
+      final current = liveIncidents.map((incident) => incident.id).toSet();
+      setState(() => liveIncidents = [
+        ...liveIncidents,
+        ...history.where((incident) => current.add(incident.id)),
+      ]);
+    } catch (_) {
+      debugPrint('Incident history is unavailable.');
+    } finally {
+      client.close(force: true);
+    }
+  }
 
   Future<void> fetchNetworkAndTunnelInfo() async {
     try {
@@ -1035,6 +1072,7 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
           _dismissSplashScreen();
           _startCloudTunnel();
           fetchNetworkAndTunnelInfo();
+          unawaited(_loadIncidentHistory());
         }
         try {
           _uiChannel?.sink.add('ping');
@@ -1080,7 +1118,8 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
                 (inc.deviceId == newIncident.deviceId &&
                  inc.transcript.trim().isNotEmpty &&
                  inc.transcript.trim() == newIncident.transcript.trim() &&
-                 inc.time == newIncident.time)
+                 inc.time == newIncident.time &&
+                 DateUtils.isSameDay(inc.capturedAt, newIncident.capturedAt))
               );
               if (isDuplicate) return;
 
@@ -5147,17 +5186,9 @@ class _IncidentsPage extends StatefulWidget {
 
 class _IncidentsPageState extends State<_IncidentsPage> {
   IncidentLevel? filter;
-  Incident? selected;
+  String? _selectedId;
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.incidents.isNotEmpty) {
-      selected = widget.incidents.first;
-    }
-  }
 
   @override
   void dispose() {
@@ -5180,6 +5211,8 @@ class _IncidentsPageState extends State<_IncidentsPage> {
       return true;
     }).toList();
 
+    final selected = filtered.where((item) => item.id == _selectedId).firstOrNull ??
+        filtered.firstOrNull;
     return Column(
       children: [
         Row(
@@ -5255,7 +5288,13 @@ class _IncidentsPageState extends State<_IncidentsPage> {
               ),
             ),
             const Spacer(),
-            Text('${filtered.length} incidents found', style: TextStyle(color: Colors.white.withOpacity(.42), fontSize: 9.5)),
+            Text('${filtered.length} incidents', style: const TextStyle(color: Colors.white70, fontSize: 11)),
+            const SizedBox(width: 8),
+            TextButton.icon(
+              onPressed: () => showTrainingFeedback(context),
+              icon: const Icon(Icons.add_rounded, size: 16),
+              label: const Text('Add training word'),
+            ),
           ],
         ),
         const SizedBox(height: 12),
@@ -5278,7 +5317,7 @@ class _IncidentsPageState extends State<_IncidentsPage> {
                             final isSel = selected?.id == item.id;
                             return InkWell(
                               borderRadius: BorderRadius.circular(13),
-                              onTap: () => setState(() => selected = item),
+                              onTap: () => setState(() => _selectedId = item.id),
                               child: Container(
                                 decoration: BoxDecoration(
                                   borderRadius: BorderRadius.circular(13),
@@ -5295,7 +5334,7 @@ class _IncidentsPageState extends State<_IncidentsPage> {
                 const SizedBox(width: 12),
                 Expanded(
                   flex: 5,
-                  child: _IncidentDetailCard(incident: selected!),
+                  child: _IncidentDetailCard(incident: selected),
                 ),
               ],
             ],
@@ -5423,36 +5462,25 @@ class _IncidentDetailCardState extends State<_IncidentDetailCard> {
       await _audioPlayer.pause();
     } else {
       final incident = widget.incident;
-      final String filename = incident.audioFile ?? '${incident.id}.wav';
-
-      final List<String> candidatePaths = [
-        'recordings/audio/$filename',
-        'recordings\\audio\\$filename',
-        'securelinkdb/recordings/audio/$filename',
-        'd:/Flutter Securelink Dashboard/securelinkdb/recordings/audio/$filename',
-        'd:\\Flutter Securelink Dashboard\\securelinkdb\\recordings\\audio\\$filename',
-      ];
-
-      String? existingFilePath;
-      for (final p in candidatePaths) {
-        if (File(p).existsSync()) {
-          existingFilePath = p;
-          break;
-        }
-      }
+      final uri = Uri.tryParse(incident.audioUrl ?? '');
+      final route = uri != null && uri.path.startsWith('/api/review/audio/')
+          ? uri.replace(scheme: 'http', host: '127.0.0.1', port: 8080)
+          : Uri(scheme: 'http', host: '127.0.0.1', port: 8080, pathSegments: [
+              'recordings', 'audio', incident.audioFile ?? '${incident.id}.wav',
+            ]);
 
       try {
-        if (existingFilePath != null) {
-          await _audioPlayer.play(DeviceFileSource(existingFilePath));
-        } else if (incident.audioUrl != null && incident.audioUrl!.isNotEmpty) {
-          await _audioPlayer.play(UrlSource(incident.audioUrl!));
-        } else {
-          await _audioPlayer.play(UrlSource('http://127.0.0.1:8080/recordings/audio/$filename'));
-        }
+        await _audioPlayer.play(UrlSource(route.toString()));
       } catch (e) {
         debugPrint('[AUDIO] Playback error: $e');
       }
     }
+  }
+
+  String _clock(Duration value) {
+    final minutes = value.inMinutes.toString().padLeft(2, '0');
+    final seconds = (value.inSeconds % 60).toString().padLeft(2, '0');
+    return '$minutes:$seconds';
   }
 
   Future<void> _seek(double progress) async {
@@ -5463,71 +5491,14 @@ class _IncidentDetailCardState extends State<_IncidentDetailCard> {
   }
 
   Widget _buildSnapshotWidget(Incident incident) {
-    // 1. Direct local file check (Instant 0ms, zero network latency, 100% offline reliable on desktop)
     final snap = incident.snapshotFile;
-    if (snap != null && snap.isNotEmpty) {
-      final candidatePaths = [
-        'recordings/snapshots/$snap',
-        './recordings/snapshots/$snap',
-        'securelinkdb/recordings/snapshots/$snap',
-        'd:/Flutter Securelink Dashboard/securelinkdb/recordings/snapshots/$snap',
-        'd:\\Flutter Securelink Dashboard\\securelinkdb\\recordings\\snapshots\\$snap',
-      ];
-      for (final p in candidatePaths) {
-        try {
-          final f = File(p);
-          if (f.existsSync()) {
-            return Image.file(
-              f,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => _buildSnapshotNetworkImage(incident),
-            );
-          }
-        } catch (_) {}
-      }
-    }
-
-    // 2. Network image loading with localhost fallback
-    return _buildSnapshotNetworkImage(incident);
-  }
-
-  Widget _buildSnapshotNetworkImage(Incident incident) {
-    final snap = incident.snapshotFile;
-    String? url = incident.snapshotUrl;
-    if (url == null || url.isEmpty) {
-      if (snap != null && snap.isNotEmpty) {
-        url = 'http://127.0.0.1:8080/recordings/snapshots/$snap';
-      }
-    }
-
-    if (url == null || url.isEmpty) {
+    if ((snap == null || snap.isEmpty) &&
+        (incident.snapshotUrl == null || incident.snapshotUrl!.isEmpty)) {
       return _buildSnapshotStandbyCard();
     }
-
-    return Image.network(
-      url,
-      fit: BoxFit.cover,
-      loadingBuilder: (context, child, loadingProgress) {
-        if (loadingProgress == null) return child;
-        return const Center(
-          child: CircularProgressIndicator(
-            color: Color(0xFFFF4D67),
-            strokeWidth: 2,
-          ),
-        );
-      },
-      errorBuilder: (context, error, stackTrace) {
-        // If external URL or tunnel failed, retry with direct localhost HTTP server endpoint
-        if (snap != null && snap.isNotEmpty && !url!.contains('127.0.0.1')) {
-          final fallbackUrl = 'http://127.0.0.1:8080/recordings/snapshots/$snap';
-          return Image.network(
-            fallbackUrl,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => _buildSnapshotStandbyCard(),
-          );
-        }
-        return _buildSnapshotStandbyCard();
-      },
+    return const ColoredBox(
+      color: Colors.black,
+      child: Center(child: Text('Snapshot masked', style: TextStyle(color: Colors.white70))),
     );
   }
 
@@ -5581,12 +5552,8 @@ class _IncidentDetailCardState extends State<_IncidentDetailCard> {
             _DetailLine(label: 'EVIDENCE TYPE', value: '${incident.audio ? 'AUDIO (16kHz PCM)' : 'NO AUDIO'}${incident.video ? ' + OV3660 CAMERA SNAPSHOT' : ' (CAMERA STANDBY)'}'),
             const Divider(height: 22, color: Colors.white10),
 
-            // SPEECH TRANSCRIPT BOX
-            Text('SPEECH TRANSCRIPT', style: TextStyle(color: Colors.white.withOpacity(.32), fontSize: 8, fontWeight: FontWeight.w600, letterSpacing: 1.0)),
-            const SizedBox(height: 6),
-            // SPEECH TRANSCRIPT BOX WITH FORENSIC KEYWORD HIGHLIGHTING
-            Text('FORENSIC SPEECH TRANSCRIPT (TAGALOG / TAGLISH)', style: TextStyle(color: Colors.white.withOpacity(.36), fontSize: 8, fontWeight: FontWeight.w700, letterSpacing: 1.1)),
-            const SizedBox(height: 6),
+            const Text('Speech transcript', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(13),
@@ -5604,207 +5571,67 @@ class _IncidentDetailCardState extends State<_IncidentDetailCard> {
               ),
               child: _buildThreatTranscript(
                 incident.transcript,
-                fontSize: 12.5,
+                fontSize: 15,
                 fontStyle: FontStyle.italic,
                 baseColor: Colors.white.withOpacity(0.92),
               ),
             ),
             const SizedBox(height: 14),
 
-            // AUDIO EVIDENCE PLAYER WITH DYNAMIC WAVEFORM EQUALIZER & SEEKING
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.drive_file_rename_outline, size: 16),
+                  label: const Text('Mark training word'),
+                  onPressed: () => showTrainingFeedback(
+                    context,
+                    incidentId: incident.id,
+                    transcript: incident.transcript,
+                  ),
+                ),
+                if (incident.audio || incident.snapshotFile != null)
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.lock_outline, size: 16),
+                    label: const Text('Investigation access'),
+                    onPressed: () async {
+                      await _audioPlayer.stop();
+                      if (!context.mounted) return;
+                      await showInvestigationReview(
+                        context,
+                        incidentId: incident.id,
+                        transcript: incident.transcript,
+                        audio: incident.audio,
+                        snapshot: incident.snapshotFile != null,
+                      );
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+
             if (incident.audio) ...[
+              const Text('Masked audio', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+              const Text('Speech is muted in this view.', style: TextStyle(color: Colors.white70)),
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('ACOUSTIC EVIDENCE & WAVEFORM', style: TextStyle(color: Colors.white.withOpacity(.36), fontSize: 8, fontWeight: FontWeight.w700, letterSpacing: 1.1)),
-                  Text('16kHz PCM • SPEEX VAD', style: TextStyle(color: const Color(0xFF55E2C0).withOpacity(0.7), fontSize: 7.5, fontWeight: FontWeight.w600, letterSpacing: 0.8)),
+                  IconButton(
+                    tooltip: isPlaying ? 'Pause masked audio' : 'Play masked audio',
+                    onPressed: _togglePlay,
+                    icon: Icon(isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                  ),
+                  Expanded(
+                    child: Slider(
+                      value: playProgress,
+                      onChanged: _duration.inMilliseconds > 0 ? _seek : null,
+                      semanticFormatterCallback: (progress) => '${(progress * 100).round()} percent',
+                    ),
+                  ),
+                  Text(_duration.inMilliseconds > 0
+                      ? '${_clock(_position)} / ${_clock(_duration)}'
+                      : incident.audioDuration),
                 ],
-              ),
-              const SizedBox(height: 6),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.024),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: Colors.white.withOpacity(0.05)),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.25),
-                      blurRadius: 14,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        Material(
-                          color: Colors.transparent,
-                          child: InkWell(
-                            onTap: _togglePlay,
-                            borderRadius: BorderRadius.circular(10),
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 140),
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(10),
-                                gradient: LinearGradient(
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                  colors: isPlaying
-                                      ? [const Color(0xFF55E2C0), const Color(0xFF7F6CFF)]
-                                      : [const Color(0xFF7F6CFF).withOpacity(0.22), const Color(0xFF7F6CFF).withOpacity(0.10)],
-                                ),
-                                border: Border.all(color: const Color(0xFF7F6CFF).withOpacity(isPlaying ? 0.8 : 0.25)),
-                                boxShadow: [
-                                  if (isPlaying)
-                                    BoxShadow(
-                                      color: const Color(0xFF55E2C0).withOpacity(0.4),
-                                      blurRadius: 10,
-                                      spreadRadius: 1,
-                                    ),
-                                ],
-                              ),
-                              child: Icon(
-                                isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                                size: 20,
-                                color: isPlaying ? const Color(0xFF071015) : const Color(0xFF7F6CFF),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    isPlaying ? 'PLAYING AUDIO STREAM...' : 'CLICK WAVEFORM TO SEEK',
-                                    style: TextStyle(
-                                      fontSize: 8,
-                                      fontWeight: FontWeight.w700,
-                                      color: isPlaying ? const Color(0xFF55E2C0) : Colors.white.withOpacity(0.40),
-                                      letterSpacing: 0.6,
-                                    ),
-                                  ),
-                                  Text(
-                                    _duration.inSeconds > 0
-                                        ? '${_position.inMinutes.toString().padLeft(2, '0')}:${(_position.inSeconds % 60).toString().padLeft(2, '0')} / ${_duration.inMinutes.toString().padLeft(2, '0')}:${(_duration.inSeconds % 60).toString().padLeft(2, '0')}'
-                                        : '00:00 / ${incident.audioDuration}',
-                                    style: TextStyle(
-                                      fontSize: 8.5,
-                                      color: Colors.white.withOpacity(0.70),
-                                      fontFamily: 'monospace',
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 5),
-                              // Interactive scrub track
-                              GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onHorizontalDragUpdate: (details) {
-                                  final box = context.findRenderObject() as RenderBox?;
-                                  if (box != null) {
-                                    final width = box.size.width - 60;
-                                    if (width > 0) {
-                                      final newProg = (details.localPosition.dx / width).clamp(0.0, 1.0);
-                                      setState(() => playProgress = newProg);
-                                      _seek(newProg);
-                                    }
-                                  }
-                                },
-                                onTapDown: (details) {
-                                  final box = context.findRenderObject() as RenderBox?;
-                                  if (box != null) {
-                                    final width = box.size.width - 60;
-                                    if (width > 0) {
-                                      final newProg = (details.localPosition.dx / width).clamp(0.0, 1.0);
-                                      setState(() => playProgress = newProg);
-                                      _seek(newProg);
-                                    }
-                                  }
-                                },
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(5),
-                                  child: LinearProgressIndicator(
-                                    value: playProgress,
-                                    minHeight: 4.5,
-                                    backgroundColor: Colors.white.withOpacity(0.05),
-                                    valueColor: AlwaysStoppedAnimation<Color>(
-                                      incident.level == IncidentLevel.danger
-                                          ? const Color(0xFFFF4D67)
-                                          : const Color(0xFF7F6CFF),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-
-                    // Interactive reactive equalizer bars
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTapDown: (details) {
-                        final box = context.findRenderObject() as RenderBox?;
-                        if (box != null) {
-                          setState(() {
-                            playProgress = (details.localPosition.dx / box.size.width).clamp(0.0, 1.0);
-                          });
-                        }
-                      },
-                      child: Container(
-                        height: 28,
-                        padding: const EdgeInsets.symmetric(horizontal: 2),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: List.generate(32, (index) {
-                            final baseH = 5.0 + (sin(index * 0.58) * 8.0 + cos(index * 1.25) * 6.0).abs();
-                            final isPlayed = (index / 32.0) <= playProgress;
-                            final activeHeight = isPlaying
-                                ? max(4.0, baseH * (0.65 + Random().nextDouble() * 0.70))
-                                : baseH;
-
-                            final barColor = isPlayed
-                                ? (incident.level == IncidentLevel.danger
-                                    ? const Color(0xFFFF4D67)
-                                    : const Color(0xFF55E2C0))
-                                : Colors.white.withOpacity(0.12);
-
-                            return AnimatedContainer(
-                              duration: const Duration(milliseconds: 90),
-                              width: 3.5,
-                              height: activeHeight,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(2.5),
-                                color: barColor,
-                                boxShadow: [
-                                  if (isPlayed && isPlaying)
-                                    BoxShadow(
-                                      color: barColor.withOpacity(0.45),
-                                      blurRadius: 4,
-                                      spreadRadius: 0.5,
-                                    ),
-                                ],
-                              ),
-                            );
-                          }),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
               ),
               const SizedBox(height: 14),
             ],
@@ -7259,7 +7086,7 @@ class _AnalyticsPage extends StatelessWidget {
           Row(children: [
             Expanded(child: _MetricCard(label: 'TOTAL EVENTS', value: '$total', caption: 'active session', icon: Icons.receipt_long_rounded, color: const Color(0xFF8F7CFF))),
             const SizedBox(width: 10),
-            Expanded(child: _MetricCard(label: 'THREATS', value: '$threat', caption: 'elevated severity', icon: Icons.gpp_maybe_outlined, color: const Color(0xFFFF914D))),
+            Expanded(child: _MetricCard(label: 'THREATS', value: '$threat', caption: 'elevated severity', icon: Icons.gpp_maybe_outlined, color: IncidentLevel.threat.color)),
             const SizedBox(width: 10),
             Expanded(child: _MetricCard(label: 'DANGER', value: '$danger', caption: 'highest severity', icon: Icons.emergency_rounded, color: const Color(0xFFFF4D67))),
           ]),

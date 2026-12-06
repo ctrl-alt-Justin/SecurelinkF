@@ -524,7 +524,7 @@ class _PairMobileCentralSystemModalState extends State<PairMobileCentralSystemMo
             controller: _serverController,
             style: const TextStyle(color: Colors.white, fontSize: 12, fontFamily: 'monospace'),
             decoration: InputDecoration(
-              hintText: 'e.g. 10.28.20.11:8080 or *.trycloudflare.com',
+              hintText: 'e.g. server LAN IP:8080 or *.trycloudflare.com',
               hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.25)),
               filled: true,
               fillColor: Colors.white.withValues(alpha: 0.04),

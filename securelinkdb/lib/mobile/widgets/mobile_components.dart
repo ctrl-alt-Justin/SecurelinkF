@@ -1,31 +1,59 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../services/ble_provisioning_service.dart';
+import '../models/device_model.dart';
 import '../services/mobile_server_service.dart';
 import 'pair_mobile_modal.dart';
 
 class MobileDesignSystem {
-  // Desktop scaffold & surface colors
-  static const Color bgDark = Color(0xFF070A12); // Exact desktop scaffoldBackgroundColor
-  static const Color surface1 = Color(0xFF0E151A); // Forest obsidian card surface
-  static const Color surface2 = Color(0xFF142026);
-  static const Color surfaceBorder = Color(0x1FFFFFFF);
+  // Forensic Glassmorphism Obsidian Palette
+  static const Color bgDark = Color(0xFF0A0C10); // Deep Obsidian background
+  static const Color surface1 = Color(0xFF131722); // Forensic card surface
+  static const Color surfaceSheet = Color(0xFF171C28); // Bottom sheet surface
+  static const Color surface2 = Color(0xFF1A2030);
+  static const Color surfaceBorder = Color(0x14FFFFFF); // 8% white subtle border
+  static const Color surfaceGradTop = Color(0xFF161B26);
+  static const Color surfaceGradBottom = Color(0xFF10141D);
+  static const Color filterTrackBg = Color(0xFF0E121A);
+  static const Color activePillBg = Color(0xFFF8FAFC);
+  static const Color ctaDarkTop = Color(0xFF1B2332);
+  static const Color ctaDarkBottom = Color(0xFF131924);
+  static const Color amberDark = Color(0xFFD97706);
+  static const Color navBarBg = Color(0xFF11151F);
 
-  // Exact Desktop Emerald Green Identity
-  static const Color primaryGreen = Color(0xFF109C6D);        // Desktop Primary Action Green
-  static const Color primaryGreenBright = Color(0xFF1E9B57);   // Desktop Vibrant Green
-  static const Color primaryGreenMint = Color(0xFF55E2C0);     // Desktop Secondary Mint Accent
-  static const Color primaryGreenSoft = Color(0xFF55D58B);     // Desktop Normal Status Green
-  static const Color deepGreenGlow = Color(0xFF123524);        // Desktop Safe State / Ambient Green
+  // Accents & Severity Tokens
+  static const Color primaryGreen = Color(0xFF10B981); // Emerald
+  static const Color primaryGreenBright = Color(0xFF10B981);
+  static const Color primaryGreenMint = Color(0xFF34D399);
+  static const Color primaryGreenSoft = Color(0xFF34D399);
+  static const Color deepGreenGlow = Color(0xFF064E3B);
+  static const Color warmAmber = Color(0xFFF59E0B);
 
-  // Desktop green aliases
-  static const Color accentMint = Color(0xFF55E2C0);
-  static const Color accentCyan = Color(0xFF55E2C0);
-  static const Color accentIndigo = Color(0xFF7F6CFF);         // Desktop Secondary Indigo
-  static const Color statusWarning = Color(0xFFFFB800);
-  static const Color statusThreat = Color(0xFFFF6A1A);
-  static const Color statusDanger = Color(0xFFFF4D67);
+  static const Color accentMint = Color(0xFF34D399);
+  static const Color accentCyan = Color(0xFF34D399);
+  static const Color accentIndigo = Color(0xFF7F6CFF);
+  static const Color statusWarning = Color(0xFFEAB308); // Gold
+  static const Color statusThreat = Color(0xFFF97316); // Tactical Orange
+  static const Color statusDanger = Color(0xFFEF4444); // Crimson
+
+  static TextStyle mono({
+    double fontSize = 12,
+    FontWeight fontWeight = FontWeight.w600,
+    Color color = Colors.white,
+    double? letterSpacing,
+  }) {
+    return TextStyle(
+      fontFamily: 'JetBrains Mono',
+      fontFamilyFallback: const ['monospace', 'Consolas', 'RobotoMono'],
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      color: color,
+      letterSpacing: letterSpacing,
+    );
+  }
 }
 
 class MobileSecureLinkLogo extends StatelessWidget {
@@ -65,38 +93,46 @@ class MobileThreatTranscript extends StatelessWidget {
   final double fontSize;
   final FontWeight fontWeight;
   final Color baseColor;
+  final int? maxLines;
+  final TextOverflow overflow;
+  final bool quoted;
 
   const MobileThreatTranscript({
     super.key,
     required this.text,
-    this.fontSize = 13.0,
+    this.fontSize = 13.5,
     this.fontWeight = FontWeight.w500,
-    this.baseColor = Colors.white,
+    this.baseColor = const Color(0xFFE5E7EB),
+    this.maxLines,
+    this.overflow = TextOverflow.clip,
+    this.quoted = false,
   });
 
   static const hardThreats = {
-    'papatayin', 'patayin', 'ipapatay', 'pinatay', 'katayin', 'kakatayin',
-    'bugbugin', 'bubugbugin', 'binugbog', 'bugbugan',
-    'sasapakin', 'sapakin', 'sinapak', 'sapakan',
-    'suntukin', 'susuntukin', 'sinuntok', 'suntukan',
-    'tadyakan', 'tatadyakan', 'tinadyakan',
+    'papatayin', 'papatay', 'patayin', 'tapatayin', 'ipapatay', 'pinatay', 'mamatay', 'mapatay',
+    'katayin', 'kakatayin',
+    'bugbugin', 'bubugbugin', 'binugbog', 'bugbugan', 'mabugbog',
+    'sasapakin', 'sapakin', 'sinapak', 'sapakan', 'masapak',
+    'suntukin', 'susuntukin', 'susutokin', 'sinuntok', 'suntukan', 'masuntok',
+    'tadyakan', 'tatadyakan', 'tinadyakan', 'matadyakan',
+    'sasampalin', 'sampalin', 'masampal',
     'upakan', 'uupakan', 'inupakan',
     'saksakin', 'sasaksakin', 'sinaksak',
     'barilin', 'babarilin', 'binaril',
     'gulpihin', 'gugulpihin', 'ginulpi',
-    'abangan', 'aabangan', 'tumba', 'tumbahin', 'hiwain', 'masaktan', 'resbak', 'resbakan', 'yari',
-    'kill', 'punch', 'attack', 'stab', 'murder', 'hurt', 'shoot'
+    'abangan', 'aabangan', 'binabantaan', 'tumba', 'tumbahin', 'hiwain', 'masaktan', 'resbak', 'resbakan', 'yari',
+    'kill', 'punch', 'attack', 'stab', 'murder', 'hurt', 'shoot', 'die', 'karmahin', 'karma'
   };
 
   static const hardExtort = {
-    'pera', 'bayad', 'ambag', 'ilabas', 'akin na', 'bigyan', 'palamunin', 'baon', 'holdap', 'snatch'
+    'pera', 'bayad', 'ambag', 'ilabas', 'akin', 'amin', 'bigyan', 'palamunin', 'baon', 'bawn', 'allowance', 'barya', 'holdap', 'snatch'
   };
 
   static const hardHarass = {
     // Bullying & ableist/psychological slurs
     'mongoloid', 'mongol', 'abnoy', 'autistic', 'retard', 'retarded',
     'sintosinto', 'sayad', 'baliw', 'lukaluka', 'buang', 'timang', 'kulangkulang',
-    'siraulo', 'unggoy', 'aswang',
+    'siraulo', 'unggoy', 'aswang', 'engot',
     // Body-shaming & appearance bullying
     'tabatoy', 'baboy', 'balyena', 'tingting', 'kalansay', 'ngongo', 'ngiwi',
     'panget', 'pangit', 'chaka', 'dugyot', 'mabaho', 'baho',
@@ -106,79 +142,91 @@ class MobileThreatTranscript extends StatelessWidget {
     // Slut-shaming & gender/homophobic insults
     'bakla', 'bading', 'bayot', 'tibo', 'pokpok', 'malandi', 'kiri', 'higad', 'hitad', 'puday', 'bastos',
     // Profanities & verbal abuse
-    'gago', 'gaga', 'tarantado', 'tarantada', 'ulol', 'tangina', 'tanginamo', 'putangina', 'putanginamoka', 'puta',
+    'gago', 'gagong', 'gaga', 'tarantado', 'tarantada', 'ulol', 'tangina', 'tanginamo', 'putangina', 'putanginamoka', 'puta',
     'pakshet', 'pakyu', 'kupal', 'leche', 'letse', 'bwisit', 'bwiset',
-    'hayop', 'hayup', 'walanghiya', 'taragis', 'hudas', 'inutil', 'bobo', 'tanga',
-    'ungas', 'punyeta', 'lintik', 'demonyo', 'kingina', 'pota', 'yawa', 'kuwenta', 'kwenta',
+    'hayop', 'hayup', 'walanghiya', 'hiya', 'mahiya', 'mahihiya', 'taragis', 'hudas', 'inutil',
+    'bobo', 'bobong', 'tanga', 'tangang', 'ungas', 'punyeta', 'lintik', 'demonyo', 'kingina', 'pota', 'yawa', 'kuwenta', 'kwenta',
     // English slurs & abuse
-    'fuck', 'shit', 'bitch', 'asshole', 'bastard', 'cunt', 'idiot', 'stupid', 'loser', 'trash'
+    'fuck', 'fucking', 'shit', 'bitch', 'asshole', 'bastard', 'cunt', 'idiot', 'stupid', 'loser', 'trash', 'motherfucker', 'hate'
   };
 
   @override
   Widget build(BuildContext context) {
-    final words = text.split(' ');
+    final display = text.trim();
+    final words = display.split(RegExp(r'\s+'));
     final spans = <InlineSpan>[];
+    final baseStyle = TextStyle(
+      color: baseColor,
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      height: 1.42,
+    );
+
+    if (quoted) {
+      spans.add(TextSpan(text: '“', style: baseStyle));
+    }
 
     for (int i = 0; i < words.length; i++) {
       final word = words[i];
-      final clean = word.toLowerCase().replaceAll(RegExp(r'[^a-zA-Z0-9]'), '');
+      if (word.isEmpty) continue;
+      final clean = word.toLowerCase().replaceAll(RegExp(r'[^a-zA-Z0-9ñÑ]'), '');
+      final isLast = i == words.length - 1;
 
-      Color? tagColor;
+      Color? bgColor;
+      Color? fgColor;
+      Color? borderColor;
       if (hardThreats.contains(clean)) {
-        tagColor = const Color(0xFFFF3B5C);
-      } else if (hardExtort.contains(clean)) {
-        tagColor = const Color(0xFFFFB800);
-      } else if (hardHarass.contains(clean)) {
-        tagColor = const Color(0xFFFF8533);
+        bgColor = MobileDesignSystem.statusDanger.withValues(alpha: 0.22);
+        fgColor = const Color(0xFFFCA5A5);
+        borderColor = MobileDesignSystem.statusDanger.withValues(alpha: 0.45);
+      } else if (hardExtort.contains(clean) || hardHarass.contains(clean)) {
+        bgColor = MobileDesignSystem.statusThreat.withValues(alpha: 0.22);
+        fgColor = const Color(0xFFFDBA74);
+        borderColor = MobileDesignSystem.statusThreat.withValues(alpha: 0.45);
       }
 
-      if (tagColor != null) {
+      if (bgColor != null && fgColor != null && borderColor != null) {
         spans.add(
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
             child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: 1.5, vertical: 1),
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+              margin: const EdgeInsets.symmetric(horizontal: 1, vertical: 1),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
               decoration: BoxDecoration(
-                color: tagColor.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(5),
-                border: Border.all(color: tagColor.withValues(alpha: 0.45), width: 0.8),
-                boxShadow: [
-                  BoxShadow(
-                    color: tagColor.withValues(alpha: 0.25),
-                    blurRadius: 6,
-                    spreadRadius: 0.5,
-                  ),
-                ],
+                color: bgColor,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: borderColor, width: 0.8),
               ),
               child: Text(
                 word,
                 style: TextStyle(
-                  color: tagColor,
-                  fontSize: fontSize,
-                  fontWeight: FontWeight.w800,
+                  color: fgColor,
+                  fontSize: fontSize * 0.94,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ),
           ),
         );
-        spans.add(const TextSpan(text: ' '));
+        if (!isLast) spans.add(TextSpan(text: ' ', style: baseStyle));
       } else {
         spans.add(
           TextSpan(
-            text: '$word ',
-            style: TextStyle(
-              color: baseColor,
-              fontSize: fontSize,
-              fontWeight: fontWeight,
-            ),
+            text: isLast ? word : '$word ',
+            style: baseStyle,
           ),
         );
       }
     }
 
+    if (quoted) {
+      spans.add(TextSpan(text: '”', style: baseStyle));
+    }
+
     return RichText(
-      text: TextSpan(children: spans),
+      maxLines: maxLines,
+      overflow: overflow,
+      text: TextSpan(children: spans, style: baseStyle),
     );
   }
 }
@@ -254,6 +302,432 @@ class MobileGlassCard extends StatelessWidget {
   }
 }
 
+/// Atmospheric Deep Obsidian backdrop with top radial ambient glow and a 4% `+` crosshair grid.
+class TacticalBackdrop extends StatelessWidget {
+  final Color glowColor;
+  final double gridSpacing;
+
+  const TacticalBackdrop({
+    super.key,
+    required this.glowColor,
+    this.gridSpacing = 28.0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      painter: _TacticalBackdropPainter(
+        glowColor: glowColor,
+        gridSpacing: gridSpacing,
+      ),
+      child: const SizedBox.expand(),
+    );
+  }
+}
+
+class _TacticalBackdropPainter extends CustomPainter {
+  final Color glowColor;
+  final double gridSpacing;
+
+  const _TacticalBackdropPainter({
+    required this.glowColor,
+    required this.gridSpacing,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final fullRect = Offset.zero & size;
+
+    // 1. Deep Obsidian base
+    canvas.drawRect(
+      fullRect,
+      Paint()..color = MobileDesignSystem.bgDark,
+    );
+
+    // 2. Subtle radial ambient glow at top
+    final glowCenter = Offset(size.width * 0.5, -size.height * 0.04);
+    final glowRadius = math.max(size.width * 0.95, 260.0);
+    final glowPaint = Paint()
+      ..shader = RadialGradient(
+        center: Alignment.center,
+        radius: 1.0,
+        colors: [
+          glowColor.withValues(alpha: 0.16),
+          glowColor.withValues(alpha: 0.05),
+          Colors.transparent,
+        ],
+        stops: const [0.0, 0.48, 1.0],
+      ).createShader(Rect.fromCircle(center: glowCenter, radius: glowRadius));
+    canvas.drawRect(fullRect, glowPaint);
+
+    // 3. Faint 4% tactical `+` crosshair grid
+    final gridPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.04)
+      ..strokeWidth = 1.0
+      ..strokeCap = StrokeCap.square;
+
+    const double arm = 3.0;
+    final double step = gridSpacing > 8 ? gridSpacing : 28.0;
+    for (double y = step * 0.5; y < size.height; y += step) {
+      for (double x = step * 0.5; x < size.width; x += step) {
+        canvas.drawLine(Offset(x - arm, y), Offset(x + arm, y), gridPaint);
+        canvas.drawLine(Offset(x, y - arm), Offset(x, y + arm), gridPaint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _TacticalBackdropPainter oldDelegate) {
+    return oldDelegate.glowColor != glowColor ||
+        oldDelegate.gridSpacing != gridSpacing;
+  }
+}
+
+/// Top-lit glass container with vertical surface gradient (#161B26 -> #10141D),
+/// top-lit 1px border gradient, optional 3px severity accent bar + top-left radial tint.
+class TopLitGlassCard extends StatelessWidget {
+  final Widget child;
+  final double radius;
+  final EdgeInsetsGeometry padding;
+  final EdgeInsetsGeometry? margin;
+  final Color? accentColor;
+  final Color? borderTint;
+  final VoidCallback? onTap;
+  final bool showElevationShadow;
+
+  const TopLitGlassCard({
+    super.key,
+    required this.child,
+    this.radius = 16,
+    this.padding = const EdgeInsets.all(16),
+    this.margin,
+    this.accentColor,
+    this.borderTint,
+    this.onTap,
+    this.showElevationShadow = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final borderColors = borderTint != null
+        ? [
+            borderTint!.withValues(alpha: 0.42),
+            Colors.white.withValues(alpha: 0.05),
+          ]
+        : [
+            Colors.white.withValues(alpha: 0.16),
+            Colors.white.withValues(alpha: 0.04),
+          ];
+
+    Widget innerContent = Padding(
+      padding: padding,
+      child: child,
+    );
+
+    if (onTap != null) {
+      innerContent = Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(radius - 1),
+          child: innerContent,
+        ),
+      );
+    }
+
+    return Container(
+      margin: margin,
+      padding: const EdgeInsets.all(1.0),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: borderColors,
+        ),
+        boxShadow: showElevationShadow
+            ? [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.42),
+                  blurRadius: 20,
+                  offset: const Offset(0, 10),
+                ),
+              ]
+            : null,
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius - 1),
+        child: Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                MobileDesignSystem.surfaceGradTop,
+                MobileDesignSystem.surfaceGradBottom,
+              ],
+            ),
+          ),
+          child: Stack(
+            children: [
+              if (accentColor != null) ...[
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: RadialGradient(
+                          center: Alignment.topLeft,
+                          radius: 1.15,
+                          colors: [
+                            accentColor!.withValues(alpha: 0.13),
+                            accentColor!.withValues(alpha: 0.03),
+                            Colors.transparent,
+                          ],
+                          stops: const [0.0, 0.45, 1.0],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: 3,
+                  child: Container(color: accentColor),
+                ),
+              ],
+              innerContent,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+enum AcousticWaveformState { listening, muted, offline }
+
+/// Sleek 12-bar live acoustic telemetry waveform indicator for the Hero Pin header.
+class MiniAcousticWaveform extends StatefulWidget {
+  final AcousticWaveformState state;
+
+  const MiniAcousticWaveform({
+    super.key,
+    required this.state,
+  });
+
+  @override
+  State<MiniAcousticWaveform> createState() => _MiniAcousticWaveformState();
+}
+
+class _MiniAcousticWaveformState extends State<MiniAcousticWaveform>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  static const int _barCount = 12;
+  static const List<double> _baseProfile = [
+    0.34, 0.56, 0.80, 0.48, 0.94, 0.66, 0.88, 0.52, 0.76, 0.44, 0.62, 0.36,
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1400),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAnimation();
+  }
+
+  @override
+  void didUpdateWidget(covariant MiniAcousticWaveform oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.state != widget.state) {
+      _syncAnimation();
+    }
+  }
+
+  void _syncAnimation() {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (widget.state == AcousticWaveformState.listening && !reduceMotion) {
+      if (!_controller.isAnimating) {
+        _controller.repeat();
+      }
+    } else {
+      if (_controller.isAnimating) {
+        _controller.stop();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Color barColor;
+    switch (widget.state) {
+      case AcousticWaveformState.listening:
+        barColor = MobileDesignSystem.primaryGreenMint;
+      case AcousticWaveformState.muted:
+        barColor = MobileDesignSystem.warmAmber.withValues(alpha: 0.78);
+      case AcousticWaveformState.offline:
+        barColor = const Color(0xFF475569).withValues(alpha: 0.65);
+    }
+
+    return SizedBox(
+      height: 22,
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) {
+          final t = _controller.value * 2 * math.pi;
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: List.generate(_barCount, (index) {
+              final double barHeight;
+              if (widget.state == AcousticWaveformState.listening) {
+                final wave = 0.5 + 0.5 * math.sin(t + index * 0.62);
+                final secondary =
+                    0.5 + 0.5 * math.cos(t * 2.0 + index * 0.38);
+                final amp = (0.35 + 0.65 * (0.68 * wave + 0.32 * secondary)) *
+                    _baseProfile[index];
+                barHeight = 4.0 + amp * 16.0;
+              } else if (widget.state == AcousticWaveformState.muted) {
+                barHeight = 3.5;
+              } else {
+                barHeight = 3.0;
+              }
+
+              return Padding(
+                padding: EdgeInsets.only(right: index == _barCount - 1 ? 0 : 2.2),
+                child: Container(
+                  width: 2.2,
+                  height: barHeight.clamp(3.0, 20.0),
+                  decoration: BoxDecoration(
+                    color: widget.state == AcousticWaveformState.listening
+                        ? barColor.withValues(
+                            alpha: 0.55 + 0.45 * _baseProfile[index],
+                          )
+                        : barColor,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              );
+            }),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Sculpted dark-glass secondary action pill button with top-lit border & InkWell feedback.
+class SculptedDarkGlassButton extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final VoidCallback? onTap;
+  final bool isLoading;
+  final double height;
+
+  const SculptedDarkGlassButton({
+    super.key,
+    required this.label,
+    required this.icon,
+    this.onTap,
+    this.isLoading = false,
+    this.height = 44,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bool enabled = onTap != null && !isLoading;
+
+    return Container(
+      height: height,
+      padding: const EdgeInsets.all(1.0),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.white.withValues(alpha: enabled ? 0.14 : 0.08),
+            Colors.white.withValues(alpha: 0.04),
+          ],
+        ),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(11),
+        child: Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                MobileDesignSystem.surfaceGradTop,
+                MobileDesignSystem.surfaceGradBottom,
+              ],
+            ),
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: enabled ? onTap : null,
+              borderRadius: BorderRadius.circular(11),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (isLoading)
+                      const SizedBox(
+                        width: 13,
+                        height: 13,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white70,
+                        ),
+                      )
+                    else
+                      Icon(
+                        icon,
+                        size: 14,
+                        color: enabled ? Colors.white70 : Colors.white38,
+                      ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: enabled ? Colors.white : Colors.white54,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class MobileStatusPill extends StatelessWidget {
   final bool online;
   final String state;
@@ -270,6 +744,8 @@ class MobileStatusPill extends StatelessWidget {
     final Color color;
     if (!online) {
       color = const Color(0xFF6B7280);
+    } else if (upper.contains('MUTED')) {
+      color = const Color(0xFFFF5E72);
     } else if (upper.contains('STREAMING')) {
       color = MobileDesignSystem.primaryGreenMint;
     } else if (upper.contains('ANALYZING') || upper.contains('WHISPER')) {
@@ -1524,13 +2000,15 @@ class _PairPinModalState extends State<PairPinModal> {
             onPressed: _isPairing
                 ? null
                 : () async {
+                    final messenger = ScaffoldMessenger.of(context);
+                    final navigator = Navigator.of(context);
                     setState(() => _isPairing = true);
                     final pinId = _pinIdCtrl.text.trim();
                     if (pinId.isEmpty) {
                       setState(() => _isPairing = false);
                       return;
                     }
-                    await widget.service.provisionPinWifiSetup(
+                    final result = await widget.service.provisionPinWifiSetup(
                       pinId: pinId,
                       ssid: _ssidCtrl.text.trim(),
                       password: _passCtrl.text.trim(),
@@ -1538,9 +2016,21 @@ class _PairPinModalState extends State<PairPinModal> {
                     );
                     if (!mounted) return;
                     setState(() => _isPairing = false);
-                    Navigator.pop(context);
+                    if (result['success'] != true) {
+                      messenger.showSnackBar(
+                        SnackBar(
+                          backgroundColor: const Color(0xFF991B1B),
+                          content: Text(
+                            result['error']?.toString() ??
+                                'Failed to provision Pin Wi-Fi.',
+                          ),
+                        ),
+                      );
+                      return;
+                    }
+                    navigator.pop();
                     widget.onPaired?.call();
-                    ScaffoldMessenger.of(context).showSnackBar(
+                    messenger.showSnackBar(
                       SnackBar(
                         backgroundColor: const Color(0xFF0E151A),
                         content: Text(
@@ -1566,6 +2056,1974 @@ class _PairPinModalState extends State<PairPinModal> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Bottom Sheet 2 — Pin & Network Setup (Server/Tunnel URL + Offline SoftAP 192.168.4.1 Wi-Fi Provisioning)
+class PinNetworkSetupSheet extends StatefulWidget {
+  final MobileServerService service;
+  final VoidCallback? onOpenPairingModal;
+  final bool embeddedInTab;
+
+  const PinNetworkSetupSheet({
+    super.key,
+    required this.service,
+    this.onOpenPairingModal,
+    this.embeddedInTab = false,
+  });
+
+  @override
+  State<PinNetworkSetupSheet> createState() => _PinNetworkSetupSheetState();
+}
+
+class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
+  final BleProvisioningService _bleService = BleProvisioningService();
+  late final TextEditingController _serverUrlCtrl;
+  late final TextEditingController _ssidCtrl;
+  late final TextEditingController _passCtrl;
+  late final TextEditingController _pinHostCtrl;
+  bool _obscurePass = true;
+  bool _isSavingServer = false;
+  bool _isDeployingWifi = false;
+  bool _pinHostManuallyEdited = false;
+  DiscoveredBlePin? _selectedBlePin;
+  String _lastSyncedProfileId = '';
+  String _lastSyncedBaseUrl = '';
+
+  String _activeServerHostValue() {
+    if (widget.service.baseHttpUrl.trim().isNotEmpty) {
+      return widget.service.baseHttpUrl.trim();
+    }
+    return '${widget.service.host}:${widget.service.port}';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _lastSyncedProfileId = widget.service.activeProfileId;
+    _lastSyncedBaseUrl = _activeServerHostValue();
+    widget.service.addListener(_onServiceChanged);
+    _bleService.addListener(_onBleChanged);
+    _serverUrlCtrl = TextEditingController(text: widget.service.baseHttpUrl);
+    _ssidCtrl = TextEditingController();
+    _passCtrl = TextEditingController();
+    _pinHostCtrl = TextEditingController(text: _lastSyncedBaseUrl);
+    _pinHostCtrl.addListener(() {
+      if (_pinHostCtrl.text.trim() != _activeServerHostValue()) {
+        _pinHostManuallyEdited = true;
+      }
+    });
+    if (_bleService.discoveredPins.isNotEmpty) {
+      _selectedBlePin = _bleService.discoveredPins.first;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant PinNetworkSetupSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.service != widget.service) {
+      oldWidget.service.removeListener(_onServiceChanged);
+      widget.service.addListener(_onServiceChanged);
+    }
+  }
+
+  void _onBleChanged() {
+    if (!mounted) return;
+    final pins = _bleService.discoveredPins;
+    if (_selectedBlePin == null && pins.isNotEmpty) {
+      _selectedBlePin = pins.first;
+    } else if (_selectedBlePin != null && pins.isNotEmpty) {
+      final refreshed = pins.where((p) => p.id == _selectedBlePin!.id);
+      if (refreshed.isNotEmpty) {
+        _selectedBlePin = refreshed.first;
+      }
+    }
+    setState(() {});
+  }
+
+  void _onServiceChanged() {
+    if (!mounted) return;
+    final activeHost = _activeServerHostValue();
+    if (_lastSyncedProfileId != widget.service.activeProfileId ||
+        _lastSyncedBaseUrl != activeHost) {
+      _lastSyncedProfileId = widget.service.activeProfileId;
+      _lastSyncedBaseUrl = activeHost;
+      _serverUrlCtrl.text = widget.service.baseHttpUrl;
+      if (!_pinHostManuallyEdited || _pinHostCtrl.text.trim().isEmpty) {
+        _pinHostCtrl.text = activeHost;
+      }
+    }
+    setState(() {});
+  }
+
+  @override
+  void dispose() {
+    widget.service.removeListener(_onServiceChanged);
+    _bleService.removeListener(_onBleChanged);
+    _serverUrlCtrl.dispose();
+    _ssidCtrl.dispose();
+    _passCtrl.dispose();
+    _pinHostCtrl.dispose();
+    super.dispose();
+  }
+
+  String _targetPinId() {
+    if (_selectedBlePin != null) {
+      return _selectedBlePin!.shortPinId;
+    }
+    return widget.service.primaryConnectedPin?.id ??
+        (widget.service.devices.isNotEmpty
+            ? widget.service.devices.first.id
+            : 'PIN-F360');
+  }
+
+  Future<void> _pasteServerUrl() async {
+    final clip = await Clipboard.getData('text/plain');
+    final text = clip?.text?.trim() ?? '';
+    if (text.isNotEmpty && mounted) {
+      setState(() {
+        _serverUrlCtrl.text = text;
+        _pinHostCtrl.text = text;
+        _pinHostManuallyEdited = false;
+      });
+    }
+  }
+
+  Future<void> _connectAndSaveServer() async {
+    final raw = _serverUrlCtrl.text.trim();
+    if (raw.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _isSavingServer = true);
+    await widget.service.connectAndSaveServerUrl(raw);
+    if (!mounted) return;
+    setState(() {
+      _isSavingServer = false;
+      _pinHostManuallyEdited = false;
+      _pinHostCtrl.text = _activeServerHostValue();
+      _lastSyncedBaseUrl = _pinHostCtrl.text;
+    });
+    messenger.showSnackBar(
+      SnackBar(
+        backgroundColor: MobileDesignSystem.surface1,
+        content: Text(
+          'Saved server endpoint: ${widget.service.baseHttpUrl}',
+          style: const TextStyle(color: MobileDesignSystem.primaryGreenMint),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _scanForNearbyPins() async {
+    final pins = await _bleService.scanForNearbyPins();
+    if (!mounted) return;
+    setState(() {
+      if (pins.isNotEmpty) {
+        _selectedBlePin = pins.first;
+      }
+    });
+  }
+
+  Future<void> _deployWifiToPin() async {
+    final ssid = _ssidCtrl.text.trim();
+    if (ssid.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: MobileDesignSystem.statusDanger,
+          content: Text('Please enter a Wi-Fi SSID first.'),
+        ),
+      );
+      return;
+    }
+
+    final messenger = ScaffoldMessenger.of(context);
+    final rawHost = _pinHostCtrl.text.trim();
+    final effectiveHost =
+        rawHost.isNotEmpty ? rawHost : _activeServerHostValue();
+
+    // 1. Primary Phone-Only Flow: Direct Bluetooth provisioning to selected pin
+    if (_selectedBlePin != null) {
+      setState(() => _isDeployingWifi = true);
+      try {
+        final bleResult = await _bleService.provisionPin(
+          pin: _selectedBlePin!,
+          ssid: ssid,
+          password: _passCtrl.text,
+          host: effectiveHost,
+        );
+        if (!mounted) return;
+        final ok = bleResult.stage == BleProvisionStage.connected;
+        if (ok && rawHost.isNotEmpty && rawHost != widget.service.baseHttpUrl) {
+          await widget.service.connectAndSaveServerUrl(rawHost);
+        }
+        if (!mounted) return;
+        messenger.showSnackBar(
+          SnackBar(
+            backgroundColor: ok
+                ? MobileDesignSystem.surface1
+                : MobileDesignSystem.statusDanger,
+            content: Text(
+              ok
+                  ? 'Wi-Fi "$ssid" connected on ${_selectedBlePin!.name} (${bleResult.connectedIp ?? "online"})!'
+                  : bleResult.message,
+              style: TextStyle(
+                color: ok ? MobileDesignSystem.primaryGreenMint : Colors.white,
+              ),
+            ),
+          ),
+        );
+        if (ok && !widget.embeddedInTab && mounted) Navigator.pop(context);
+      } finally {
+        if (mounted) setState(() => _isDeployingWifi = false);
+      }
+      return;
+    }
+
+    // 2. Fallback OTA only when no BLE pin is selected AND pin is already online on server
+    final hasOnlinePin = widget.service.primaryConnectedPin?.online == true;
+    if (!hasOnlinePin) {
+      messenger.showSnackBar(
+        const SnackBar(
+          backgroundColor: MobileDesignSystem.warmAmber,
+          content: Text(
+            'Tap "Scan for Nearby Pin (Bluetooth)" and select a SecureLink pin first.',
+            style: TextStyle(color: Color(0xFF0A0C10), fontWeight: FontWeight.w700),
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isDeployingWifi = true);
+    try {
+      final parsedUri = Uri.tryParse(effectiveHost);
+      final serverIp =
+          (parsedUri != null && parsedUri.hasScheme && parsedUri.host.isNotEmpty)
+              ? effectiveHost
+              : widget.service.host;
+      final serverPort =
+          (parsedUri != null && parsedUri.hasPort) ? parsedUri.port : widget.service.port;
+      final chk = WifiCheckpoint(
+        id: 'chk_${DateTime.now().millisecondsSinceEpoch}',
+        name: ssid,
+        ssid: ssid,
+        pass: _passCtrl.text,
+        serverIp: serverIp,
+        serverPort: serverPort,
+      );
+      final ok = await widget.service.deployCheckpoint(
+        chk,
+        target: _targetPinId(),
+      );
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: ok
+              ? MobileDesignSystem.surface1
+              : MobileDesignSystem.statusDanger,
+          content: Text(
+            ok
+                ? 'Wi-Fi "$ssid" queued via Central System OTA.'
+                : 'Central System OTA failed. Scan for the pin via Bluetooth to provision directly.',
+            style: TextStyle(
+              color: ok ? MobileDesignSystem.primaryGreenMint : Colors.white,
+            ),
+          ),
+        ),
+      );
+      if (ok && !widget.embeddedInTab && mounted) Navigator.pop(context);
+    } finally {
+      if (mounted) setState(() => _isDeployingWifi = false);
+    }
+  }
+
+  Future<void> _confirmResetPinWifi() async {
+    final bool hasBleTarget = _selectedBlePin != null;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        backgroundColor: MobileDesignSystem.surfaceSheet,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: MobileDesignSystem.surfaceBorder),
+        ),
+        title: const Text(
+          'Reset Pin Wi-Fi?',
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+        ),
+        content: Text(
+          hasBleTarget
+              ? 'This clears saved Wi-Fi networks on ${_selectedBlePin!.name} over Bluetooth so you can provision a new 2.4 GHz network immediately.'
+              : 'This sends a Wi-Fi reset command via Central System OTA so the badge restarts Bluetooth Wi-Fi provisioning.',
+          style: const TextStyle(color: Colors.white70, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx, false),
+            child: const Text('Cancel', style: TextStyle(color: Colors.white60)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dlgCtx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: MobileDesignSystem.statusDanger,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Reset Wi-Fi'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    if (_selectedBlePin != null) {
+      final res = await _bleService.resetPinWifi(pin: _selectedBlePin!);
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: res.isError
+              ? MobileDesignSystem.statusDanger
+              : MobileDesignSystem.surface1,
+          content: Text(
+            res.message,
+            style: TextStyle(
+              color: res.isError
+                  ? Colors.white
+                  : MobileDesignSystem.primaryGreenMint,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+
+    await widget.service.forgetWifi(target: 'ALL');
+    if (!mounted) return;
+    messenger.showSnackBar(
+      const SnackBar(
+        backgroundColor: MobileDesignSystem.surface1,
+        content: Text(
+          'Reset command queued via OTA. Tap Scan for Nearby Pin (Bluetooth) to reprovision.',
+          style: TextStyle(color: MobileDesignSystem.primaryGreenMint),
+        ),
+      ),
+    );
+    if (!widget.embeddedInTab && mounted) Navigator.pop(context);
+  }
+
+  InputDecoration _fieldDecoration({
+    required String label,
+    required String hint,
+    Widget? suffixIcon,
+  }) {
+    return InputDecoration(
+      labelText: label,
+      labelStyle: const TextStyle(color: Colors.white60, fontSize: 12),
+      hintText: hint,
+      hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.3), fontSize: 12),
+      suffixIcon: suffixIcon,
+      filled: true,
+      fillColor: MobileDesignSystem.bgDark,
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: MobileDesignSystem.surfaceBorder),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: MobileDesignSystem.surfaceBorder),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: MobileDesignSystem.primaryGreen),
+      ),
+    );
+  }
+
+  void _openQrPairing() {
+    if (!widget.embeddedInTab) {
+      Navigator.pop(context);
+    }
+    if (widget.onOpenPairingModal != null) {
+      widget.onOpenPairingModal!();
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: MobileDesignSystem.surfaceSheet,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => PairMobileCentralSystemModal(
+        service: widget.service,
+        onPaired: () {
+          if (mounted) setState(() {});
+        },
+      ),
+    );
+  }
+
+  Widget _buildManualUrlControls() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: _serverUrlCtrl,
+          style: MobileDesignSystem.mono(fontSize: 12.5, color: Colors.white),
+          decoration: _fieldDecoration(
+            label: 'Central System / Tunnel URL',
+            hint: 'https://<tunnel>.trycloudflare.com or http://LAN-IP:8080',
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: SizedBox(
+                height: 44,
+                child: OutlinedButton.icon(
+                  onPressed: _pasteServerUrl,
+                  icon: const Icon(Icons.content_paste_rounded, size: 16),
+                  label: const Text(
+                    'Paste URL',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    backgroundColor: MobileDesignSystem.surface1,
+                    side: const BorderSide(color: MobileDesignSystem.surfaceBorder),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: SizedBox(
+                height: 44,
+                child: OutlinedButton.icon(
+                  onPressed: _isSavingServer ? null : _connectAndSaveServer,
+                  icon: _isSavingServer
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(
+                            color: MobileDesignSystem.primaryGreenMint,
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : const Icon(Icons.bolt_rounded, size: 17),
+                  label: const Text(
+                    'Connect & Save',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: MobileDesignSystem.primaryGreenMint,
+                    backgroundColor: MobileDesignSystem.primaryGreen.withValues(alpha: 0.14),
+                    side: BorderSide(
+                      color: MobileDesignSystem.primaryGreen.withValues(alpha: 0.50),
+                    ),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSectionAContent() {
+    final bool plain = widget.service.isPlainLanguageMode;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          plain
+              ? 'STEP 1 • PAIR WITH DESKTOP / SCHOOL SERVER'
+              : 'SECTION A • SERVER / CLOUDFLARE TUNNEL',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: MobileDesignSystem.mono(
+            fontSize: 10.5,
+            color: MobileDesignSystem.primaryGreenMint,
+            letterSpacing: 0.4,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: MobileDesignSystem.primaryGreen,
+            borderRadius: BorderRadius.circular(14),
+            boxShadow: [
+              BoxShadow(
+                color: MobileDesignSystem.primaryGreen.withValues(alpha: 0.28),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: _openQrPairing,
+              borderRadius: BorderRadius.circular(14),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0A0C10).withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(
+                        Icons.qr_code_scanner_rounded,
+                        size: 21,
+                        color: Color(0xFF0A0C10),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text(
+                            'Scan Dashboard QR to Pair',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Color(0xFF0A0C10),
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Point your camera at the SecureLink Desktop QR code',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: const Color(0xFF0A0C10).withValues(alpha: 0.78),
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              height: 1.25,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      color: Color(0xFF0A0C10),
+                      size: 20,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (!plain) ...[
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              const Expanded(child: Divider(color: Colors.white12, thickness: 1)),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Text(
+                  'OR CONNECT MANUALLY',
+                  style: MobileDesignSystem.mono(
+                    fontSize: 10,
+                    color: Colors.white38,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+              ),
+              const Expanded(child: Divider(color: Colors.white12, thickness: 1)),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _buildManualUrlControls(),
+        ] else ...[
+          const SizedBox(height: 12),
+          Container(
+            decoration: BoxDecoration(
+              color: MobileDesignSystem.filterTrackBg,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+            ),
+            child: Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                initiallyExpanded: false,
+                tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                childrenPadding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                iconColor: Colors.white60,
+                collapsedIconColor: Colors.white54,
+                title: const Text(
+                  'Advanced: Enter Server URL Manually',
+                  style: TextStyle(
+                    color: Colors.white70,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                children: [_buildManualUrlControls()],
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Color _rssiColor(int rssi) {
+    if (rssi >= -65) return MobileDesignSystem.primaryGreenMint;
+    if (rssi >= -80) return MobileDesignSystem.warmAmber;
+    return MobileDesignSystem.statusDanger;
+  }
+
+  Widget _buildBleStatusBanner(BleProvisionStatus bleStatus) {
+    final bool isError = bleStatus.isError;
+    final bool isConnected = bleStatus.stage == BleProvisionStage.connected;
+    final Color accent = isError
+        ? MobileDesignSystem.statusDanger
+        : (isConnected
+            ? MobileDesignSystem.primaryGreenMint
+            : MobileDesignSystem.warmAmber);
+
+    String headline;
+    switch (bleStatus.stage) {
+      case BleProvisionStage.connecting:
+        headline = 'Connecting to Pin';
+        break;
+      case BleProvisionStage.sendingWifi:
+        headline = 'Sending Wi-Fi';
+        break;
+      case BleProvisionStage.joiningWifi:
+        headline = 'Pin Joining Wi-Fi';
+        break;
+      case BleProvisionStage.connected:
+        headline = 'Connected!';
+        break;
+      case BleProvisionStage.failed:
+        headline = bleStatus.isWifiTimeout
+            ? 'Wi-Fi Connection Timed Out'
+            : 'Provisioning Notice';
+        break;
+      case BleProvisionStage.scanning:
+        headline = 'Scanning Nearby Bluetooth Pins';
+        break;
+      default:
+        headline = 'Bluetooth Direct Pairing';
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.11),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: accent.withValues(alpha: 0.42)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            isError
+                ? Icons.error_outline_rounded
+                : (isConnected
+                    ? Icons.check_circle_outline_rounded
+                    : Icons.bluetooth_searching_rounded),
+            color: accent,
+            size: 18,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  headline,
+                  style: TextStyle(
+                    color: accent,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  bleStatus.message,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.85),
+                    fontSize: 11.5,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSectionBContent() {
+    final bool isTrustedReadOnly = widget.service.isActiveProfileTrustedContact;
+    final bool plain = widget.service.isPlainLanguageMode;
+    final bleStatus = _bleService.status;
+    final discoveredPins = _bleService.discoveredPins;
+    final bool isScanning = _bleService.isScanning;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          plain
+              ? 'STEP 2 • CONNECT SAFETY PIN VIA BLUETOOTH'
+              : 'SECTION B • PIN WI-FI PROVISIONING (BLUETOOTH)',
+          style: MobileDesignSystem.mono(
+            fontSize: 10.5,
+            color: MobileDesignSystem.warmAmber,
+            letterSpacing: 0.5,
+          ),
+        ),
+        if (isTrustedReadOnly) ...[
+          const SizedBox(height: 10),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: MobileDesignSystem.warmAmber.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: MobileDesignSystem.warmAmber.withValues(alpha: 0.42),
+              ),
+            ),
+            child: const Row(
+              children: [
+                Icon(
+                  Icons.lock_outline_rounded,
+                  color: MobileDesignSystem.warmAmber,
+                  size: 18,
+                ),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'View-Only • Trusted Contact: Hardware mute and Pin Wi-Fi provisioning are restricted to Guardian or Self roles.',
+                    style: TextStyle(
+                      color: Color(0xFFFDE68A),
+                      fontSize: 11.5,
+                      height: 1.35,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 10),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: MobileDesignSystem.surface1,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: MobileDesignSystem.surfaceBorder),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(
+                Icons.bluetooth_rounded,
+                color: MobileDesignSystem.primaryGreenMint,
+                size: 18,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Bluetooth Direct Pairing: Keep your phone connected to cellular/Wi-Fi, scan for a nearby SecureLink-XXXX pin, enter your 2.4 GHz Wi-Fi credentials below, and deploy over Bluetooth.',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.78),
+                    fontSize: 11.5,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          width: double.infinity,
+          height: 44,
+          child: OutlinedButton.icon(
+            onPressed: (isTrustedReadOnly || isScanning || _isDeployingWifi)
+                ? null
+                : _scanForNearbyPins,
+            icon: isScanning
+                ? const SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(
+                      color: MobileDesignSystem.primaryGreenMint,
+                      strokeWidth: 2,
+                    ),
+                  )
+                : const Icon(Icons.bluetooth_searching_rounded, size: 18),
+            label: Text(
+              isScanning
+                  ? 'Scanning for SecureLink Pins...'
+                  : 'Scan for Nearby Pin (Bluetooth)',
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+            ),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: MobileDesignSystem.primaryGreenMint,
+              backgroundColor: MobileDesignSystem.primaryGreen.withValues(alpha: 0.12),
+              side: BorderSide(
+                color: MobileDesignSystem.primaryGreen.withValues(alpha: 0.50),
+              ),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+        ),
+        if (discoveredPins.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          ...discoveredPins.map((pin) {
+            final bool selected = _selectedBlePin?.id == pin.id;
+            final rssiColor = _rssiColor(pin.rssi);
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: InkWell(
+                onTap: isTrustedReadOnly
+                    ? null
+                    : () => setState(() => _selectedBlePin = pin),
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? MobileDesignSystem.primaryGreen.withValues(alpha: 0.14)
+                        : MobileDesignSystem.bgDark,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: selected
+                          ? MobileDesignSystem.primaryGreenMint
+                          : MobileDesignSystem.surfaceBorder,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        selected
+                            ? Icons.radio_button_checked_rounded
+                            : Icons.radio_button_off_rounded,
+                        color: selected
+                            ? MobileDesignSystem.primaryGreenMint
+                            : Colors.white54,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              pin.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                              ),
+                            ),
+                            Text(
+                              pin.id,
+                              style: MobileDesignSystem.mono(
+                                fontSize: 10,
+                                color: Colors.white54,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        Icons.signal_cellular_alt_rounded,
+                        size: 15,
+                        color: rssiColor,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${pin.rssi} dBm',
+                        style: MobileDesignSystem.mono(
+                          fontSize: 10.5,
+                          color: rssiColor,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }),
+        ],
+        if (bleStatus.stage != BleProvisionStage.idle || bleStatus.isError) ...[
+          const SizedBox(height: 10),
+          _buildBleStatusBanner(bleStatus),
+        ],
+        const SizedBox(height: 12),
+        TextField(
+          controller: _ssidCtrl,
+          enabled: !isTrustedReadOnly,
+          style: const TextStyle(color: Colors.white, fontSize: 13.5),
+          decoration: _fieldDecoration(
+            label: 'Wi-Fi SSID',
+            hint: '2.4 GHz Wi-Fi or Phone Hotspot',
+          ),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _passCtrl,
+          enabled: !isTrustedReadOnly,
+          obscureText: _obscurePass,
+          style: const TextStyle(color: Colors.white, fontSize: 13.5),
+          decoration: _fieldDecoration(
+            label: 'Wi-Fi Password',
+            hint: 'Network password',
+            suffixIcon: IconButton(
+              onPressed: isTrustedReadOnly
+                  ? null
+                  : () => setState(() => _obscurePass = !_obscurePass),
+              icon: Icon(
+                _obscurePass ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+                color: Colors.white54,
+                size: 18,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _pinHostCtrl,
+          enabled: !isTrustedReadOnly,
+          style: MobileDesignSystem.mono(fontSize: 12.5, color: Colors.white),
+          decoration: _fieldDecoration(
+            label: 'Server Host',
+            hint: 'https://<tunnel>.trycloudflare.com or server LAN IP',
+          ),
+        ),
+        const SizedBox(height: 14),
+        SizedBox(
+          width: double.infinity,
+          height: 48,
+          child: ElevatedButton.icon(
+            onPressed: (isTrustedReadOnly || _isDeployingWifi) ? null : _deployWifiToPin,
+            icon: _isDeployingWifi
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      color: Color(0xFF0A0C10),
+                      strokeWidth: 2,
+                    ),
+                  )
+                : const Icon(Icons.wifi_protected_setup_rounded, size: 18),
+            label: Text(
+              _isDeployingWifi ? 'Provisioning Pin...' : 'Deploy Wi-Fi to Pin',
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: MobileDesignSystem.primaryGreen,
+              foregroundColor: const Color(0xFF0A0C10),
+              disabledBackgroundColor: Colors.white.withValues(alpha: 0.08),
+              disabledForegroundColor: Colors.white38,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          height: 44,
+          child: OutlinedButton.icon(
+            onPressed: isTrustedReadOnly ? null : _confirmResetPinWifi,
+            icon: const Icon(Icons.restart_alt_rounded, size: 17),
+            label: const Text(
+              'Reset Pin Wi-Fi',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+            ),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: MobileDesignSystem.statusDanger,
+              disabledForegroundColor: Colors.white38,
+              side: BorderSide(
+                color: isTrustedReadOnly
+                    ? Colors.white12
+                    : MobileDesignSystem.statusDanger.withValues(alpha: 0.65),
+              ),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.embeddedInTab) {
+      return SingleChildScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            DisplayModeToggleCard(service: widget.service),
+            const SizedBox(height: 14),
+            TopLitGlassCard(
+              padding: const EdgeInsets.all(16),
+              child: _buildSectionAContent(),
+            ),
+            const SizedBox(height: 14),
+            TopLitGlassCard(
+              borderTint: MobileDesignSystem.warmAmber.withValues(alpha: 0.55),
+              padding: const EdgeInsets.all(16),
+              child: _buildSectionBContent(),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    return Container(
+      decoration: const BoxDecoration(
+        color: MobileDesignSystem.surfaceSheet,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(top: BorderSide(color: MobileDesignSystem.surfaceBorder)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(20, 12, 20, 20 + bottomInset),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.white24,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Pin & Network Setup',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          SizedBox(height: 2),
+                          Text(
+                            'Cross-network Cloudflare Tunnel & Bluetooth Pin Setup',
+                            style: TextStyle(color: Colors.white54, fontSize: 11.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: () => Navigator.pop(context),
+                      child: Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.08),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: MobileDesignSystem.surfaceBorder),
+                        ),
+                        child: const Icon(Icons.close_rounded, color: Colors.white70, size: 18),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                _buildSectionAContent(),
+                const SizedBox(height: 20),
+                _buildSectionBContent(),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Sleek 64px frosted-glass bottom navigation bar (#11151F with 1px top highlight border).
+class FloatingGlassBottomNavBar extends StatelessWidget {
+  final int selectedIndex;
+  final ValueChanged<int> onTabSelected;
+  final int incidentCount;
+  final int dangerCount;
+
+  const FloatingGlassBottomNavBar({
+    super.key,
+    required this.selectedIndex,
+    required this.onTabSelected,
+    required this.incidentCount,
+    required this.dangerCount,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    Widget buildTab({
+      required int index,
+      required String label,
+      required IconData icon,
+      required IconData activeIcon,
+      int badgeCount = 0,
+      bool hasDanger = false,
+    }) {
+      final bool active = selectedIndex == index;
+      final Color fg = active
+          ? MobileDesignSystem.primaryGreenMint
+          : Colors.white54;
+
+      return Expanded(
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: () => onTabSelected(index),
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: active
+                          ? MobileDesignSystem.primaryGreen.withValues(alpha: 0.14)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(14),
+                      border: active
+                          ? Border.all(
+                              color: MobileDesignSystem.primaryGreen
+                                  .withValues(alpha: 0.28),
+                              width: 1,
+                            )
+                          : null,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(active ? activeIcon : icon, size: 19, color: fg),
+                        if (badgeCount > 0) ...[
+                          const SizedBox(width: 5),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5.5,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: hasDanger
+                                  ? MobileDesignSystem.statusDanger
+                                  : MobileDesignSystem.warmAmber,
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: Text(
+                              badgeCount > 99 ? '99+' : '$badgeCount',
+                              style: MobileDesignSystem.mono(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w900,
+                                color: hasDanger
+                                    ? Colors.white
+                                    : const Color(0xFF0A0C10),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                      color: fg,
+                      letterSpacing: 0.15,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: Container(
+          decoration: BoxDecoration(
+            color: MobileDesignSystem.navBarBg.withValues(alpha: 0.92),
+            border: Border(
+              top: BorderSide(
+                color: Colors.white.withValues(alpha: 0.14),
+                width: 1,
+              ),
+            ),
+          ),
+          child: SafeArea(
+            top: false,
+            child: SizedBox(
+              height: 64,
+              child: Row(
+                children: [
+                  buildTab(
+                    index: 0,
+                    label: 'Monitor',
+                    icon: Icons.shield_outlined,
+                    activeIcon: Icons.shield_rounded,
+                  ),
+                  buildTab(
+                    index: 1,
+                    label: 'Incidents',
+                    icon: Icons.format_list_bulleted_rounded,
+                    activeIcon: Icons.format_list_bulleted_rounded,
+                    badgeCount: incidentCount,
+                    hasDanger: dangerCount > 0,
+                  ),
+                  buildTab(
+                    index: 2,
+                    label: 'Network',
+                    icon: Icons.wifi_rounded,
+                    activeIcon: Icons.wifi_rounded,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 1-tap toggle between Plain-Language Parent Mode and Technical Telemetry Mode.
+class DisplayModeToggleCard extends StatelessWidget {
+  final MobileServerService service;
+  final bool compact;
+
+  const DisplayModeToggleCard({
+    super.key,
+    required this.service,
+    this.compact = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bool plain = service.isPlainLanguageMode;
+    final Color tint = plain
+        ? MobileDesignSystem.primaryGreenMint
+        : MobileDesignSystem.accentIndigo;
+
+    final Widget inner = Row(
+      children: [
+        Container(
+          width: compact ? 34 : 38,
+          height: compact ? 34 : 38,
+          decoration: BoxDecoration(
+            color: tint.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: tint.withValues(alpha: 0.35)),
+          ),
+          child: Icon(
+            plain ? Icons.family_restroom_rounded : Icons.terminal_rounded,
+            color: tint,
+            size: compact ? 18 : 20,
+          ),
+        ),
+        const SizedBox(width: 11),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                plain
+                    ? 'Plain-Language Parent Mode'
+                    : 'Technical Telemetry Mode',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                plain
+                    ? 'Consumer-friendly status & plain alerts (tap to switch)'
+                    : 'Hardware IDs, PDM/VAD stream & node telemetry',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white54,
+                  fontSize: 11,
+                  height: 1.25,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        Switch(
+          value: plain,
+          onChanged: (val) => service.setPlainLanguageMode(val),
+          activeThumbColor: MobileDesignSystem.primaryGreenMint,
+          activeTrackColor: MobileDesignSystem.primaryGreen.withValues(alpha: 0.36),
+          inactiveThumbColor: Colors.white70,
+          inactiveTrackColor: Colors.white12,
+        ),
+      ],
+    );
+
+    if (compact) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: MobileDesignSystem.filterTrackBg,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+        ),
+        child: inner,
+      );
+    }
+
+    return TopLitGlassCard(
+      borderTint: plain ? MobileDesignSystem.primaryGreen : null,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: inner,
+    );
+  }
+}
+
+/// Slide-up bottom sheet for switching, adding, editing, and deleting Protected Profiles.
+class ProtectedProfilesSheet extends StatefulWidget {
+  final MobileServerService service;
+
+  const ProtectedProfilesSheet({
+    super.key,
+    required this.service,
+  });
+
+  @override
+  State<ProtectedProfilesSheet> createState() => _ProtectedProfilesSheetState();
+}
+
+class _ProtectedProfilesSheetState extends State<ProtectedProfilesSheet> {
+  @override
+  void initState() {
+    super.initState();
+    widget.service.addListener(_onServiceChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant ProtectedProfilesSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.service != widget.service) {
+      oldWidget.service.removeListener(_onServiceChanged);
+      widget.service.addListener(_onServiceChanged);
+    }
+  }
+
+  void _onServiceChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    widget.service.removeListener(_onServiceChanged);
+    super.dispose();
+  }
+
+  Color _roleColor(ProtectedProfile profile) {
+    if (profile.isTrustedContact) return MobileDesignSystem.warmAmber;
+    if (profile.role == 'Self') return MobileDesignSystem.primaryGreenMint;
+    return MobileDesignSystem.primaryGreen;
+  }
+
+  String _pinConnectionLine(ProtectedProfile profile, bool isActive) {
+    final bool plain = widget.service.isPlainLanguageMode;
+    if (!isActive) {
+      return plain
+          ? '${profile.name}\'s Safety Pin • Saved Profile'
+          : '${profile.pinId} • STANDBY';
+    }
+    final dev = widget.service.devices
+        .where((d) => d.id.toUpperCase() == profile.pinId.toUpperCase())
+        .cast<DeviceStatus?>()
+        .firstWhere((_) => true, orElse: () => widget.service.primaryConnectedPin);
+    final bool live = widget.service.isConnected && dev != null && dev.online;
+    final bool muted =
+        live && (widget.service.isPinMutedFor(dev.id) || dev.muted);
+    if (!widget.service.isConnected || !live) {
+      return plain
+          ? '${profile.pinId} • Saving Offline'
+          : '${profile.pinId} • OFFLINE';
+    }
+    if (muted) {
+      return plain
+          ? '${profile.pinId} • Mic Paused'
+          : '${profile.pinId} • MIC MUTED';
+    }
+    return plain
+        ? '${profile.pinId} • Active & Protecting'
+        : '${profile.pinId} • LISTENING';
+  }
+
+  Future<void> _showProfileEditorDialog({ProtectedProfile? existing}) async {
+    final bool isEditing = existing != null;
+    final nameCtrl = TextEditingController(text: existing?.name ?? '');
+    final pinCtrl = TextEditingController(
+      text: existing?.pinId ??
+          widget.service.primaryConnectedPin?.id ??
+          'PIN-F360',
+    );
+    final urlCtrl = TextEditingController(
+      text: existing?.serverUrl ?? widget.service.baseHttpUrl,
+    );
+    final phoneCtrl = TextEditingController(text: existing?.emergencyPhone ?? '');
+    String selectedCategory = existing?.category ?? 'Student';
+    String selectedRole = existing?.role ?? 'Guardian';
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          return AlertDialog(
+            backgroundColor: MobileDesignSystem.surfaceSheet,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: const BorderSide(color: MobileDesignSystem.surfaceBorder),
+            ),
+            title: Text(
+              isEditing ? 'Edit Protected Profile' : 'Add Protected Profile',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      controller: nameCtrl,
+                      style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                      decoration: _profileInputDecoration(
+                        label: 'Wearer Name',
+                        hint: 'e.g., Miguel or Justin',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'CATEGORY',
+                      style: MobileDesignSystem.mono(
+                        fontSize: 10,
+                        color: Colors.white54,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: ProtectedProfile.categories.map((cat) {
+                        final selected = selectedCategory == cat;
+                        return ChoiceChip(
+                          label: Text(cat),
+                          selected: selected,
+                          onSelected: (_) =>
+                              setDlgState(() => selectedCategory = cat),
+                          selectedColor: MobileDesignSystem.primaryGreen,
+                          backgroundColor: MobileDesignSystem.bgDark,
+                          labelStyle: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: selected
+                                ? const Color(0xFF0A0C10)
+                                : Colors.white70,
+                          ),
+                          side: BorderSide(
+                            color: selected
+                                ? MobileDesignSystem.primaryGreen
+                                : MobileDesignSystem.surfaceBorder,
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'ACCESS ROLE',
+                      style: MobileDesignSystem.mono(
+                        fontSize: 10,
+                        color: Colors.white54,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: ProtectedProfile.roles.map((r) {
+                        final selected = selectedRole == r;
+                        return ChoiceChip(
+                          label: Text(r),
+                          selected: selected,
+                          onSelected: (_) => setDlgState(() => selectedRole = r),
+                          selectedColor: r == 'Trusted Contact'
+                              ? MobileDesignSystem.warmAmber
+                              : MobileDesignSystem.primaryGreen,
+                          backgroundColor: MobileDesignSystem.bgDark,
+                          labelStyle: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: selected
+                                ? const Color(0xFF0A0C10)
+                                : Colors.white70,
+                          ),
+                          side: BorderSide(
+                            color: selected
+                                ? (r == 'Trusted Contact'
+                                    ? MobileDesignSystem.warmAmber
+                                    : MobileDesignSystem.primaryGreen)
+                                : MobileDesignSystem.surfaceBorder,
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    if (selectedRole == 'Trusted Contact') ...[
+                      const SizedBox(height: 6),
+                      const Text(
+                        'View-Only • Hides hardware controls and restricts feed to DANGER (8.0+) alerts only.',
+                        style: TextStyle(
+                          color: Color(0xFFFDE68A),
+                          fontSize: 11,
+                          height: 1.3,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: pinCtrl,
+                      style: MobileDesignSystem.mono(
+                        fontSize: 12.5,
+                        color: Colors.white,
+                      ),
+                      decoration: _profileInputDecoration(
+                        label: 'Smart Pin ID',
+                        hint: 'e.g., PIN-F360',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: urlCtrl,
+                      style: MobileDesignSystem.mono(
+                        fontSize: 12,
+                        color: Colors.white,
+                      ),
+                      decoration: _profileInputDecoration(
+                        label: 'Central Server / Tunnel URL',
+                        hint: 'https://<tunnel>.trycloudflare.com or http://LAN-IP:8080',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: phoneCtrl,
+                      keyboardType: TextInputType.phone,
+                      style: MobileDesignSystem.mono(
+                        fontSize: 12.5,
+                        color: Colors.white,
+                      ),
+                      decoration: _profileInputDecoration(
+                        label: 'Emergency Contact Phone (Optional)',
+                        hint: 'Guidance / Security / Parent mobile',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dlgCtx, false),
+                child: const Text('Cancel', style: TextStyle(color: Colors.white60)),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(dlgCtx, true),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: MobileDesignSystem.primaryGreen,
+                  foregroundColor: const Color(0xFF0A0C10),
+                ),
+                child: Text(
+                  isEditing ? 'Save Profile' : 'Add Profile',
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (saved == true && mounted) {
+      final cleanName = nameCtrl.text.trim();
+      final cleanPin = pinCtrl.text.trim();
+      final cleanUrl = urlCtrl.text.trim();
+      final cleanPhone = phoneCtrl.text.trim();
+      if (cleanName.isNotEmpty) {
+        if (isEditing) {
+          await widget.service.updateProtectedProfile(
+            existing.copyWith(
+              name: cleanName,
+              category: selectedCategory,
+              role: selectedRole,
+              pinId: cleanPin.isNotEmpty ? cleanPin.toUpperCase() : existing.pinId,
+              serverUrl: cleanUrl.isNotEmpty ? cleanUrl : existing.serverUrl,
+              emergencyPhone: cleanPhone,
+            ),
+          );
+        } else {
+          await widget.service.addProtectedProfile(
+            name: cleanName,
+            category: selectedCategory,
+            role: selectedRole,
+            pinId: cleanPin.isNotEmpty ? cleanPin : 'PIN-F360',
+            serverUrl: cleanUrl.isNotEmpty ? cleanUrl : widget.service.baseHttpUrl,
+            emergencyPhone: cleanPhone,
+          );
+        }
+      }
+    }
+
+    nameCtrl.dispose();
+    pinCtrl.dispose();
+    urlCtrl.dispose();
+    phoneCtrl.dispose();
+  }
+
+  InputDecoration _profileInputDecoration({
+    required String label,
+    required String hint,
+  }) {
+    return InputDecoration(
+      labelText: label,
+      labelStyle: const TextStyle(color: Colors.white60, fontSize: 12),
+      hintText: hint,
+      hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.3), fontSize: 11.5),
+      filled: true,
+      fillColor: MobileDesignSystem.bgDark,
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(11),
+        borderSide: const BorderSide(color: MobileDesignSystem.surfaceBorder),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(11),
+        borderSide: const BorderSide(color: MobileDesignSystem.surfaceBorder),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(11),
+        borderSide: const BorderSide(color: MobileDesignSystem.primaryGreen),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final profiles = widget.service.protectedProfiles;
+    final activeId = widget.service.activeProfileId;
+
+    return Container(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.88,
+      ),
+      decoration: const BoxDecoration(
+        color: MobileDesignSystem.surfaceSheet,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(top: BorderSide(color: MobileDesignSystem.surfaceBorder)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Protected Profiles',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          'Switch active Smart Pin wearer & access scope',
+                          style: TextStyle(color: Colors.white54, fontSize: 11.5),
+                        ),
+                      ],
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: () => Navigator.pop(context),
+                    child: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.08),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: MobileDesignSystem.surfaceBorder),
+                      ),
+                      child: const Icon(
+                        Icons.close_rounded,
+                        color: Colors.white70,
+                        size: 18,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              DisplayModeToggleCard(service: widget.service, compact: true),
+              const SizedBox(height: 12),
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: profiles.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  itemBuilder: (ctx, i) {
+                    final profile = profiles[i];
+                    final isActive = profile.id == activeId;
+                    final roleColor = _roleColor(profile);
+                    final connLine = _pinConnectionLine(profile, isActive);
+
+                    return TopLitGlassCard(
+                      radius: 14,
+                      padding: const EdgeInsets.all(13),
+                      borderTint: isActive
+                          ? MobileDesignSystem.primaryGreen
+                          : null,
+                      showElevationShadow: false,
+                      onTap: () async {
+                        await widget.service.switchProfile(profile.id);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      },
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: isActive
+                                      ? MobileDesignSystem.primaryGreenMint
+                                      : Colors.white24,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  '${profile.name} • ${profile.category}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: roleColor.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: roleColor.withValues(alpha: 0.45),
+                                  ),
+                                ),
+                                child: Text(
+                                  profile.roleBadgeLabel,
+                                  style: MobileDesignSystem.mono(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: roleColor,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 7),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      connLine,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: MobileDesignSystem.mono(
+                                        fontSize: 11,
+                                        color: isActive
+                                            ? Colors.white70
+                                            : Colors.white54,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      profile.emergencyPhone.isNotEmpty
+                                          ? '${profile.hostNodeLabel} • SOS: ${profile.emergencyPhone}'
+                                          : profile.hostNodeLabel,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white54,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                onPressed: () =>
+                                    _showProfileEditorDialog(existing: profile),
+                                tooltip: 'Edit profile',
+                                icon: const Icon(
+                                  Icons.edit_outlined,
+                                  size: 18,
+                                  color: Colors.white60,
+                                ),
+                                constraints: const BoxConstraints(
+                                  minWidth: 32,
+                                  minHeight: 32,
+                                ),
+                                padding: EdgeInsets.zero,
+                              ),
+                              if (!isActive && profiles.length > 1)
+                                IconButton(
+                                  onPressed: () => widget.service
+                                      .deleteProtectedProfile(profile.id),
+                                  tooltip: 'Remove profile',
+                                  icon: const Icon(
+                                    Icons.delete_outline_rounded,
+                                    size: 18,
+                                    color: MobileDesignSystem.statusDanger,
+                                  ),
+                                  constraints: const BoxConstraints(
+                                    minWidth: 32,
+                                    minHeight: 32,
+                                  ),
+                                  padding: EdgeInsets.zero,
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                height: 46,
+                child: ElevatedButton.icon(
+                  onPressed: () => _showProfileEditorDialog(),
+                  icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                  label: const Text(
+                    '+ Add Protected Profile',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: MobileDesignSystem.primaryGreen,
+                    foregroundColor: const Color(0xFF0A0C10),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

@@ -159,7 +159,7 @@ class TestTranscriptionReliability(unittest.TestCase):
         mock_nsnet2.enhance.assert_called_once()
 
     def test_whisper_model_resolution_and_transcribe_parameters(self):
-        """WHISPER_MODEL defaults to large-v3 (int8_float16) and decode kwargs use initial_prompt=None + hotwords."""
+        """WHISPER_MODEL defaults to large-v3 (int8_float16) and decode kwargs use initial_prompt=None without hotwords."""
         self.assertEqual(server._resolve_whisper_config("cuda", "", ""), ("large-v3", "int8_float16"))
         self.assertEqual(server._resolve_whisper_config("cuda", "large-v3-turbo", ""), ("large-v3-turbo", "float16"))
         self.assertEqual(server._resolve_whisper_config("cpu", "", ""), ("medium", "int8"))
@@ -190,7 +190,7 @@ class TestTranscriptionReliability(unittest.TestCase):
             dict(threshold=0.25, min_speech_duration_ms=150, speech_pad_ms=350),
         )
         self.assertIsNone(kwargs["initial_prompt"])
-        self.assertTrue(isinstance(kwargs["hotwords"], str) and "ayun" in kwargs["hotwords"])
+        self.assertNotIn("hotwords", kwargs)
 
     def test_audio_health_logging_for_usb_and_wifi_sources(self):
         """process_audio_buffer logs one [AUDIO-HEALTH] line per utterance with USB/Wi-Fi source and levels."""
@@ -373,7 +373,7 @@ class TestTranscriptionReliability(unittest.TestCase):
                 self.assertEqual(kwargs["beam_size"], 5)
                 self.assertEqual(kwargs["temperature"], (0.0, 0.2, 0.4))
                 self.assertIsNone(kwargs["initial_prompt"])
-                self.assertEqual(kwargs["hotwords"], server.TAGALOG_HOTWORDS)
+                self.assertNotIn("hotwords", kwargs)
 
             md_path = os.path.join(tmpdir, "ab_results.md")
             csv_path = os.path.join(tmpdir, "ab_results.csv")

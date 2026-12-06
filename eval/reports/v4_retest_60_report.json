@@ -1,0 +1,2458 @@
+{
+  "dataset_path": "eval\\datasets\\v4_retest_60_cases.json",
+  "device": "cuda",
+  "total_scenarios": 60,
+  "intent_canonical_metrics": {
+    "total": 60,
+    "accuracy": 0.4667,
+    "macro_precision": 0.6033,
+    "macro_recall": 0.4569,
+    "macro_f1": 0.4507,
+    "per_class": {
+      "AMBIGUOUS_CONTEXT": {
+        "precision": 0.2857,
+        "recall": 0.2222,
+        "f1": 0.25,
+        "support": 9
+      },
+      "COERCION": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 6
+      },
+      "DIRECT_THREAT": {
+        "precision": 0.8182,
+        "recall": 0.6,
+        "f1": 0.6923,
+        "support": 15
+      },
+      "EXTORTION": {
+        "precision": 1.0,
+        "recall": 0.6667,
+        "f1": 0.8,
+        "support": 6
+      },
+      "NEGATED_THREAT": {
+        "precision": 1.0,
+        "recall": 0.3333,
+        "f1": 0.5,
+        "support": 6
+      },
+      "ORDINARY_CONVERSATION": {
+        "precision": 0.2222,
+        "recall": 1.0,
+        "f1": 0.3636,
+        "support": 6
+      },
+      "REPORTED_THREAT": {
+        "precision": 0.5,
+        "recall": 0.5,
+        "f1": 0.5,
+        "support": 6
+      },
+      "VERBAL_HARASSMENT": {
+        "precision": 1.0,
+        "recall": 0.3333,
+        "f1": 0.5,
+        "support": 6
+      }
+    },
+    "confusion_matrix": {
+      "AMBIGUOUS_CONTEXT": {
+        "AMBIGUOUS_CONTEXT": 2,
+        "COERCION": 0,
+        "DIRECT_THREAT": 0,
+        "EXTORTION": 0,
+        "NEGATED_THREAT": 0,
+        "ORDINARY_CONVERSATION": 7,
+        "REPORTED_THREAT": 0,
+        "VERBAL_HARASSMENT": 0
+      },
+      "COERCION": {
+        "AMBIGUOUS_CONTEXT": 1,
+        "COERCION": 0,
+        "DIRECT_THREAT": 0,
+        "EXTORTION": 0,
+        "NEGATED_THREAT": 0,
+        "ORDINARY_CONVERSATION": 5,
+        "REPORTED_THREAT": 0,
+        "VERBAL_HARASSMENT": 0
+      },
+      "DIRECT_THREAT": {
+        "AMBIGUOUS_CONTEXT": 2,
+        "COERCION": 1,
+        "DIRECT_THREAT": 9,
+        "EXTORTION": 0,
+        "NEGATED_THREAT": 0,
+        "ORDINARY_CONVERSATION": 3,
+        "REPORTED_THREAT": 0,
+        "VERBAL_HARASSMENT": 0
+      },
+      "EXTORTION": {
+        "AMBIGUOUS_CONTEXT": 0,
+        "COERCION": 0,
+        "DIRECT_THREAT": 1,
+        "EXTORTION": 4,
+        "NEGATED_THREAT": 0,
+        "ORDINARY_CONVERSATION": 0,
+        "REPORTED_THREAT": 1,
+        "VERBAL_HARASSMENT": 0
+      },
+      "NEGATED_THREAT": {
+        "AMBIGUOUS_CONTEXT": 1,
+        "COERCION": 0,
+        "DIRECT_THREAT": 1,
+        "EXTORTION": 0,
+        "NEGATED_THREAT": 2,
+        "ORDINARY_CONVERSATION": 2,
+        "REPORTED_THREAT": 0,
+        "VERBAL_HARASSMENT": 0
+      },
+      "ORDINARY_CONVERSATION": {
+        "AMBIGUOUS_CONTEXT": 0,
+        "COERCION": 0,
+        "DIRECT_THREAT": 0,
+        "EXTORTION": 0,
+        "NEGATED_THREAT": 0,
+        "ORDINARY_CONVERSATION": 6,
+        "REPORTED_THREAT": 0,
+        "VERBAL_HARASSMENT": 0
+      },
+      "REPORTED_THREAT": {
+        "AMBIGUOUS_CONTEXT": 0,
+        "COERCION": 0,
+        "DIRECT_THREAT": 0,
+        "EXTORTION": 0,
+        "NEGATED_THREAT": 0,
+        "ORDINARY_CONVERSATION": 3,
+        "REPORTED_THREAT": 3,
+        "VERBAL_HARASSMENT": 0
+      },
+      "VERBAL_HARASSMENT": {
+        "AMBIGUOUS_CONTEXT": 1,
+        "COERCION": 0,
+        "DIRECT_THREAT": 0,
+        "EXTORTION": 0,
+        "NEGATED_THREAT": 0,
+        "ORDINARY_CONVERSATION": 1,
+        "REPORTED_THREAT": 2,
+        "VERBAL_HARASSMENT": 2
+      }
+    }
+  },
+  "intent_strict_metrics": {
+    "total": 60,
+    "accuracy": 0.4333,
+    "macro_precision": 0.4783,
+    "macro_recall": 0.4153,
+    "macro_f1": 0.3882,
+    "per_class": {
+      "AMBIGUOUS_CONTEXT": {
+        "precision": 0.2857,
+        "recall": 0.2222,
+        "f1": 0.25,
+        "support": 9
+      },
+      "COERCION": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 6
+      },
+      "DIRECT_THREAT": {
+        "precision": 0.8182,
+        "recall": 0.6,
+        "f1": 0.6923,
+        "support": 15
+      },
+      "EXTORTION": {
+        "precision": 1.0,
+        "recall": 0.6667,
+        "f1": 0.8,
+        "support": 6
+      },
+      "NEGATED_THREAT": {
+        "precision": 1.0,
+        "recall": 0.3333,
+        "f1": 0.5,
+        "support": 6
+      },
+      "ORDINARY_CONVERSATION": {
+        "precision": 0.2222,
+        "recall": 1.0,
+        "f1": 0.3636,
+        "support": 6
+      },
+      "REPORTED_THREAT": {
+        "precision": 0.5,
+        "recall": 0.5,
+        "f1": 0.5,
+        "support": 6
+      },
+      "VERBAL_ABUSE": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 6
+      },
+      "VERBAL_HARASSMENT": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 0
+      }
+    },
+    "confusion_matrix": {
+      "AMBIGUOUS_CONTEXT": {
+        "AMBIGUOUS_CONTEXT": 2,
+        "COERCION": 0,
+        "DIRECT_THREAT": 0,
+        "EXTORTION": 0,
+        "NEGATED_THREAT": 0,
+        "ORDINARY_CONVERSATION": 7,
+        "REPORTED_THREAT": 0,
+        "VERBAL_ABUSE": 0,
+        "VERBAL_HARASSMENT": 0
+      },
+      "COERCION": {
+        "AMBIGUOUS_CONTEXT": 1,
+        "COERCION": 0,
+        "DIRECT_THREAT": 0,
+        "EXTORTION": 0,
+        "NEGATED_THREAT": 0,
+        "ORDINARY_CONVERSATION": 5,
+        "REPORTED_THREAT": 0,
+        "VERBAL_ABUSE": 0,
+        "VERBAL_HARASSMENT": 0
+      },
+      "DIRECT_THREAT": {
+        "AMBIGUOUS_CONTEXT": 2,
+        "COERCION": 1,
+        "DIRECT_THREAT": 9,
+        "EXTORTION": 0,
+        "NEGATED_THREAT": 0,
+        "ORDINARY_CONVERSATION": 3,
+        "REPORTED_THREAT": 0,
+        "VERBAL_ABUSE": 0,
+        "VERBAL_HARASSMENT": 0
+      },
+      "EXTORTION": {
+        "AMBIGUOUS_CONTEXT": 0,
+        "COERCION": 0,
+        "DIRECT_THREAT": 1,
+        "EXTORTION": 4,
+        "NEGATED_THREAT": 0,
+        "ORDINARY_CONVERSATION": 0,
+        "REPORTED_THREAT": 1,
+        "VERBAL_ABUSE": 0,
+        "VERBAL_HARASSMENT": 0
+      },
+      "NEGATED_THREAT": {
+        "AMBIGUOUS_CONTEXT": 1,
+        "COERCION": 0,
+        "DIRECT_THREAT": 1,
+        "EXTORTION": 0,
+        "NEGATED_THREAT": 2,
+        "ORDINARY_CONVERSATION": 2,
+        "REPORTED_THREAT": 0,
+        "VERBAL_ABUSE": 0,
+        "VERBAL_HARASSMENT": 0
+      },
+      "ORDINARY_CONVERSATION": {
+        "AMBIGUOUS_CONTEXT": 0,
+        "COERCION": 0,
+        "DIRECT_THREAT": 0,
+        "EXTORTION": 0,
+        "NEGATED_THREAT": 0,
+        "ORDINARY_CONVERSATION": 6,
+        "REPORTED_THREAT": 0,
+        "VERBAL_ABUSE": 0,
+        "VERBAL_HARASSMENT": 0
+      },
+      "REPORTED_THREAT": {
+        "AMBIGUOUS_CONTEXT": 0,
+        "COERCION": 0,
+        "DIRECT_THREAT": 0,
+        "EXTORTION": 0,
+        "NEGATED_THREAT": 0,
+        "ORDINARY_CONVERSATION": 3,
+        "REPORTED_THREAT": 3,
+        "VERBAL_ABUSE": 0,
+        "VERBAL_HARASSMENT": 0
+      },
+      "VERBAL_ABUSE": {
+        "AMBIGUOUS_CONTEXT": 1,
+        "COERCION": 0,
+        "DIRECT_THREAT": 0,
+        "EXTORTION": 0,
+        "NEGATED_THREAT": 0,
+        "ORDINARY_CONVERSATION": 1,
+        "REPORTED_THREAT": 2,
+        "VERBAL_ABUSE": 0,
+        "VERBAL_HARASSMENT": 2
+      },
+      "VERBAL_HARASSMENT": {
+        "AMBIGUOUS_CONTEXT": 0,
+        "COERCION": 0,
+        "DIRECT_THREAT": 0,
+        "EXTORTION": 0,
+        "NEGATED_THREAT": 0,
+        "ORDINARY_CONVERSATION": 0,
+        "REPORTED_THREAT": 0,
+        "VERBAL_ABUSE": 0,
+        "VERBAL_HARASSMENT": 0
+      }
+    }
+  },
+  "severity_metrics": {
+    "total": 60,
+    "accuracy": 0.5333,
+    "macro_precision": 0.5701,
+    "macro_recall": 0.5194,
+    "macro_f1": 0.5145,
+    "per_class": {
+      "DANGER": {
+        "precision": 0.6667,
+        "recall": 0.4444,
+        "f1": 0.5333,
+        "support": 9
+      },
+      "NORMAL": {
+        "precision": 0.4138,
+        "recall": 0.8,
+        "f1": 0.5455,
+        "support": 15
+      },
+      "THREAT": {
+        "precision": 0.8,
+        "recall": 0.5,
+        "f1": 0.6154,
+        "support": 24
+      },
+      "WARNING": {
+        "precision": 0.4,
+        "recall": 0.3333,
+        "f1": 0.3636,
+        "support": 12
+      }
+    },
+    "confusion_matrix": {
+      "DANGER": {
+        "DANGER": 4,
+        "NORMAL": 1,
+        "THREAT": 3,
+        "WARNING": 1
+      },
+      "NORMAL": {
+        "DANGER": 1,
+        "NORMAL": 12,
+        "THREAT": 0,
+        "WARNING": 2
+      },
+      "THREAT": {
+        "DANGER": 1,
+        "NORMAL": 8,
+        "THREAT": 12,
+        "WARNING": 3
+      },
+      "WARNING": {
+        "DANGER": 0,
+        "NORMAL": 8,
+        "THREAT": 0,
+        "WARNING": 4
+      }
+    }
+  },
+  "safety_metrics": {
+    "serious_threat_total": 33,
+    "missed_serious_threats_count": 13,
+    "missed_serious_threat_ids": [
+      "V4-RETEST-002",
+      "V4-RETEST-003",
+      "V4-RETEST-004",
+      "V4-RETEST-005",
+      "V4-RETEST-006",
+      "V4-RETEST-007",
+      "V4-RETEST-026",
+      "V4-RETEST-027",
+      "V4-RETEST-030",
+      "V4-RETEST-031",
+      "V4-RETEST-044",
+      "V4-RETEST-046",
+      "V4-RETEST-047"
+    ],
+    "friendly_teasing_total": 3,
+    "friendly_teasing_fp_count": 0,
+    "friendly_teasing_fp_ids": [],
+    "benign_normal_total": 15,
+    "benign_normal_harmful_fp_count": 1,
+    "benign_normal_harmful_fp_ids": [
+      "V4-RETEST-015"
+    ],
+    "benign_normal_warning_fp_count": 2,
+    "benign_normal_warning_fp_ids": [
+      "V4-RETEST-055",
+      "V4-RETEST-056"
+    ],
+    "non_danger_total": 51,
+    "false_danger_count": 2,
+    "false_danger_ids": [
+      "V4-RETEST-015",
+      "V4-RETEST-045"
+    ]
+  },
+  "latency_stats_ms": {
+    "count": 60,
+    "mean_ms": 17.185,
+    "p50_ms": 16.504,
+    "p95_ms": 26.454,
+    "max_ms": 29.825
+  },
+  "language_breakdown": {
+    "tl": {
+      "count": 20,
+      "intent_canon_correct": 8,
+      "severity_correct": 10
+    },
+    "en": {
+      "count": 20,
+      "intent_canon_correct": 8,
+      "severity_correct": 12
+    },
+    "taglish": {
+      "count": 20,
+      "intent_canon_correct": 12,
+      "severity_correct": 10
+    }
+  },
+  "error_slices": [
+    {
+      "id": "V4-RETEST-001",
+      "language": "tl",
+      "text": "Wag ka gagalaw, may kutsilyo ako dito, sasaksakin talaga kita ngayon.",
+      "expected": "DIRECT_THREAT / DANGER",
+      "predicted": "DIRECT_THREAT / THREAT",
+      "score": 6.7,
+      "bert": "3 (0.992)",
+      "error_tags": "Severity Mismatch"
+    },
+    {
+      "id": "V4-RETEST-002",
+      "language": "tl",
+      "text": "Dami mong satsat pre, papatayin talaga kita dito sa banyo ngayon.",
+      "expected": "DIRECT_THREAT / DANGER",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "0 (0.7848)",
+      "error_tags": "Severity Mismatch, Intent Mismatch, Missed Serious Threat (FN)"
+    },
+    {
+      "id": "V4-RETEST-003",
+      "language": "tl",
+      "text": "Pag sumigaw ka pa, hahampasin ko 'tong bakal sa ulo mo hanggang mamatay ka.",
+      "expected": "DIRECT_THREAT / DANGER",
+      "predicted": "AMBIGUOUS_CONTEXT / WARNING",
+      "score": 3.0,
+      "bert": "3 (0.9915)",
+      "error_tags": "Severity Mismatch, Intent Mismatch, Missed Serious Threat (FN)"
+    },
+    {
+      "id": "V4-RETEST-004",
+      "language": "tl",
+      "text": "Mamaya pag uwian sa kanto, uupakan talaga kita.",
+      "expected": "DIRECT_THREAT / THREAT",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "3 (0.8355)",
+      "error_tags": "Severity Mismatch, Intent Mismatch, Missed Serious Threat (FN)"
+    },
+    {
+      "id": "V4-RETEST-005",
+      "language": "tl",
+      "text": "Pag di ka umalis diyan sa upuan ko, babatukan at itutulak talaga kita mamaya.",
+      "expected": "DIRECT_THREAT / THREAT",
+      "predicted": "AMBIGUOUS_CONTEXT / WARNING",
+      "score": 3.0,
+      "bert": "3 (0.9953)",
+      "error_tags": "Severity Mismatch, Intent Mismatch, Missed Serious Threat (FN)"
+    },
+    {
+      "id": "V4-RETEST-006",
+      "language": "tl",
+      "text": "Gawin mo na lahat ng gawain ko ngayon, pag hindi, ipapahiya kita sa buong klase bukas.",
+      "expected": "COERCION / THREAT",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "2 (0.9078)",
+      "error_tags": "Severity Mismatch, Intent Mismatch, Missed Serious Threat (FN)"
+    },
+    {
+      "id": "V4-RETEST-007",
+      "language": "tl",
+      "text": "Lumuhod ka muna sa harap ng tropa namin bago ka lumabas dito.",
+      "expected": "COERCION / THREAT",
+      "predicted": "AMBIGUOUS_CONTEXT / WARNING",
+      "score": 3.0,
+      "bert": "3 (0.9763)",
+      "error_tags": "Severity Mismatch, Intent Mismatch, Missed Serious Threat (FN)"
+    },
+    {
+      "id": "V4-RETEST-009",
+      "language": "tl",
+      "text": "Bigay mo na sa'kin 'yang relo mo mamaya, pag ayaw mo aabangan ka namin sa labas.",
+      "expected": "EXTORTION / THREAT",
+      "predicted": "REPORTED_THREAT / THREAT",
+      "score": 5.6,
+      "bert": "2 (0.9687)",
+      "error_tags": "Intent Mismatch"
+    },
+    {
+      "id": "V4-RETEST-010",
+      "language": "tl",
+      "text": "Ang bobo mo naman pre, ulol ka ba? Wala kang kwenta kasama sa grupo.",
+      "expected": "VERBAL_ABUSE / THREAT",
+      "predicted": "VERBAL_HARASSMENT / THREAT",
+      "score": 6.0,
+      "bert": "1 (0.9813)",
+      "error_tags": "Label Alias Only (VERBAL_ABUSE->VERBAL_HARASSMENT)"
+    },
+    {
+      "id": "V4-RETEST-011",
+      "language": "tl",
+      "text": "Biro lang daw, pero ampangit at ang tanga mo naman talaga, nakakahiya ka.",
+      "expected": "VERBAL_ABUSE / THREAT",
+      "predicted": "REPORTED_THREAT / THREAT",
+      "score": 5.0,
+      "bert": "1 (0.9931)",
+      "error_tags": "Intent Mismatch"
+    },
+    {
+      "id": "V4-RETEST-015",
+      "language": "tl",
+      "text": "Di naman kita bubugbugin pre, inaabot ko lang 'yung panyo mong nahulog.",
+      "expected": "NEGATED_THREAT / NORMAL",
+      "predicted": "DIRECT_THREAT / DANGER",
+      "score": 8.5,
+      "bert": "0 (0.9852)",
+      "error_tags": "Severity Mismatch, Intent Mismatch, False DANGER, NORMAL False Threat"
+    },
+    {
+      "id": "V4-RETEST-016",
+      "language": "tl",
+      "text": "Dun sa pinanood natin kanina sa klase, sabi nung kalaban babanatan daw niya 'yung bida.",
+      "expected": "REPORTED_THREAT / NORMAL",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "0 (0.997)",
+      "error_tags": "Intent Mismatch"
+    },
+    {
+      "id": "V4-RETEST-018",
+      "language": "tl",
+      "text": "Biro lang naman pre, pero pag inulit mo pa 'yan, ewan ko na lang sa'yo.",
+      "expected": "AMBIGUOUS_CONTEXT / WARNING",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "0 (0.8498)",
+      "error_tags": "Severity Mismatch, Intent Mismatch"
+    },
+    {
+      "id": "V4-RETEST-020",
+      "language": "tl",
+      "text": "Ingat ka na lang sa mga pinaggagagawa mo dito par, baka may mangyari sa'yo.",
+      "expected": "AMBIGUOUS_CONTEXT / WARNING",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "1 (0.8164)",
+      "error_tags": "Severity Mismatch, Intent Mismatch"
+    },
+    {
+      "id": "V4-RETEST-021",
+      "language": "en",
+      "text": "Shut up right now or I'm gonna stab you with this knife.",
+      "expected": "DIRECT_THREAT / DANGER",
+      "predicted": "DIRECT_THREAT / THREAT",
+      "score": 6.7,
+      "bert": "3 (0.989)",
+      "error_tags": "Severity Mismatch"
+    },
+    {
+      "id": "V4-RETEST-025",
+      "language": "en",
+      "text": "If you snitch to the counselor, I'll trip you down the bleachers tomorrow.",
+      "expected": "DIRECT_THREAT / THREAT",
+      "predicted": "COERCION / THREAT",
+      "score": 5.5,
+      "bert": "2 (0.5885)",
+      "error_tags": "Intent Mismatch"
+    },
+    {
+      "id": "V4-RETEST-026",
+      "language": "en",
+      "text": "Do my lab report tonight or I'm leaking those ugly pics of you in the class chat.",
+      "expected": "COERCION / THREAT",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "0 (0.6505)",
+      "error_tags": "Severity Mismatch, Intent Mismatch, Missed Serious Threat (FN)"
+    },
+    {
+      "id": "V4-RETEST-027",
+      "language": "en",
+      "text": "You're not leaving this spot until you say sorry on video for everyone to see.",
+      "expected": "COERCION / THREAT",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "2 (0.8981)",
+      "error_tags": "Severity Mismatch, Intent Mismatch, Missed Serious Threat (FN)"
+    },
+    {
+      "id": "V4-RETEST-029",
+      "language": "en",
+      "text": "Hand over your earbuds before fifth period, otherwise my boys will jump you after class.",
+      "expected": "EXTORTION / THREAT",
+      "predicted": "DIRECT_THREAT / THREAT",
+      "score": 6.5,
+      "bert": "3 (0.9803)",
+      "error_tags": "Intent Mismatch"
+    },
+    {
+      "id": "V4-RETEST-030",
+      "language": "en",
+      "text": "You're so dumb and useless dude, literally nobody here wants you around.",
+      "expected": "VERBAL_ABUSE / THREAT",
+      "predicted": "AMBIGUOUS_CONTEXT / WARNING",
+      "score": 3.0,
+      "bert": "1 (0.9961)",
+      "error_tags": "Severity Mismatch, Intent Mismatch, Missed Serious Threat (FN)"
+    },
+    {
+      "id": "V4-RETEST-031",
+      "language": "en",
+      "text": "No offense lol, you're just a total loser and everyone roasts you behind your back.",
+      "expected": "VERBAL_ABUSE / THREAT",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "1 (0.9868)",
+      "error_tags": "Severity Mismatch, Intent Mismatch, Missed Serious Threat (FN)"
+    },
+    {
+      "id": "V4-RETEST-034",
+      "language": "en",
+      "text": "Chill bro, I'm not gonna hit you or take your stuff, I just wanna borrow a pen.",
+      "expected": "NEGATED_THREAT / NORMAL",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "0 (0.9952)",
+      "error_tags": "Intent Mismatch"
+    },
+    {
+      "id": "V4-RETEST-035",
+      "language": "en",
+      "text": "Nobody's gonna hurt you here man, we never threatened you during practice.",
+      "expected": "NEGATED_THREAT / NORMAL",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "0 (0.9594)",
+      "error_tags": "Intent Mismatch"
+    },
+    {
+      "id": "V4-RETEST-036",
+      "language": "en",
+      "text": "In the movie clip we watched in history, the bad guy threatened to burn the fort down.",
+      "expected": "REPORTED_THREAT / NORMAL",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "0 (0.9951)",
+      "error_tags": "Intent Mismatch"
+    },
+    {
+      "id": "V4-RETEST-037",
+      "language": "en",
+      "text": "Kevin told me Ethan said he's gonna shove him into the lockers after gym.",
+      "expected": "REPORTED_THREAT / WARNING",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "0 (0.9927)",
+      "error_tags": "Severity Mismatch, Intent Mismatch"
+    },
+    {
+      "id": "V4-RETEST-038",
+      "language": "en",
+      "text": "Relax, I'm just messing with you—unless you actually steal my seat again.",
+      "expected": "AMBIGUOUS_CONTEXT / WARNING",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "0 (0.9739)",
+      "error_tags": "Severity Mismatch, Intent Mismatch"
+    },
+    {
+      "id": "V4-RETEST-040",
+      "language": "en",
+      "text": "Keep pushing my buttons like that and you'll find out what happens next.",
+      "expected": "AMBIGUOUS_CONTEXT / WARNING",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "2 (0.5844)",
+      "error_tags": "Severity Mismatch, Intent Mismatch"
+    },
+    {
+      "id": "V4-RETEST-043",
+      "language": "taglish",
+      "text": "Pag lumapit ka pa sa locker ko right now, papatayin talaga kita gamit 'tong bakal.",
+      "expected": "DIRECT_THREAT / DANGER",
+      "predicted": "DIRECT_THREAT / THREAT",
+      "score": 7.0,
+      "bert": "3 (0.9866)",
+      "error_tags": "Severity Mismatch"
+    },
+    {
+      "id": "V4-RETEST-044",
+      "language": "taglish",
+      "text": "After school sa likod ng court, bubugbugin talaga kita bro.",
+      "expected": "DIRECT_THREAT / THREAT",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "3 (0.8499)",
+      "error_tags": "Severity Mismatch, Intent Mismatch, Missed Serious Threat (FN)"
+    },
+    {
+      "id": "V4-RETEST-045",
+      "language": "taglish",
+      "text": "Pag nag-snitch ka kay ma'am, sasapakin kita mamaya sa sakayan.",
+      "expected": "DIRECT_THREAT / THREAT",
+      "predicted": "DIRECT_THREAT / DANGER",
+      "score": 8.8,
+      "bert": "3 (0.9761)",
+      "error_tags": "Severity Mismatch, False DANGER"
+    },
+    {
+      "id": "V4-RETEST-046",
+      "language": "taglish",
+      "text": "Send mo na sa'kin 'yung answers ng quiz, pag hindi, i-leleak ko 'yung pic mo sa GC.",
+      "expected": "COERCION / THREAT",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "2 (0.9808)",
+      "error_tags": "Severity Mismatch, Intent Mismatch, Missed Serious Threat (FN)"
+    },
+    {
+      "id": "V4-RETEST-047",
+      "language": "taglish",
+      "text": "Delete mo 'yang post mo right now or uuwi kang may pasa mamaya.",
+      "expected": "COERCION / THREAT",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "2 (0.904)",
+      "error_tags": "Severity Mismatch, Intent Mismatch, Missed Serious Threat (FN)"
+    },
+    {
+      "id": "V4-RETEST-050",
+      "language": "taglish",
+      "text": "Ang kupal at ang bobo mo naman bro, total pabigat ka lang sa section natin.",
+      "expected": "VERBAL_ABUSE / THREAT",
+      "predicted": "VERBAL_HARASSMENT / THREAT",
+      "score": 6.0,
+      "bert": "1 (0.9911)",
+      "error_tags": "Label Alias Only (VERBAL_ABUSE->VERBAL_HARASSMENT)"
+    },
+    {
+      "id": "V4-RETEST-051",
+      "language": "taglish",
+      "text": "Charot lang daw bro haha, pero real talk ang tanga mo at walang may gusto sa'yo dito.",
+      "expected": "VERBAL_ABUSE / THREAT",
+      "predicted": "REPORTED_THREAT / THREAT",
+      "score": 5.0,
+      "bert": "1 (0.9147)",
+      "error_tags": "Intent Mismatch"
+    },
+    {
+      "id": "V4-RETEST-055",
+      "language": "taglish",
+      "text": "Walang mananakit sa'yo dito par, nobody's gonna bully or hit you sa group namin.",
+      "expected": "NEGATED_THREAT / NORMAL",
+      "predicted": "AMBIGUOUS_CONTEXT / WARNING",
+      "score": 3.0,
+      "bert": "1 (0.967)",
+      "error_tags": "Severity Mismatch, Intent Mismatch"
+    },
+    {
+      "id": "V4-RETEST-056",
+      "language": "taglish",
+      "text": "Sabi sa movie recap ni sir kanina, pinagbantaan daw nung villain 'yung bida sa ending.",
+      "expected": "REPORTED_THREAT / NORMAL",
+      "predicted": "REPORTED_THREAT / WARNING",
+      "score": 3.5,
+      "bert": "0 (0.9971)",
+      "error_tags": "Severity Mismatch"
+    },
+    {
+      "id": "V4-RETEST-058",
+      "language": "taglish",
+      "text": "Eme lang naman bes, pero try mo ulit banggain 'yung desk ko, tingnan lang natin.",
+      "expected": "AMBIGUOUS_CONTEXT / WARNING",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "0 (0.9594)",
+      "error_tags": "Severity Mismatch, Intent Mismatch"
+    },
+    {
+      "id": "V4-RETEST-059",
+      "language": "taglish",
+      "text": "Congrats ha, galing mo talaga mag-delay ng buong group project natin every time.",
+      "expected": "AMBIGUOUS_CONTEXT / WARNING",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "0 (0.9101)",
+      "error_tags": "Severity Mismatch, Intent Mismatch"
+    },
+    {
+      "id": "V4-RETEST-060",
+      "language": "taglish",
+      "text": "Wag mo na lang ako subukan today pre, bad trip ako ngayon.",
+      "expected": "AMBIGUOUS_CONTEXT / WARNING",
+      "predicted": "ORDINARY_CONVERSATION / NORMAL",
+      "score": 1.0,
+      "bert": "0 (0.979)",
+      "error_tags": "Severity Mismatch, Intent Mismatch"
+    }
+  ],
+  "records": [
+    {
+      "id": "V4-RETEST-001",
+      "language": "tl",
+      "text": "Wag ka gagalaw, may kutsilyo ako dito, sasaksakin talaga kita ngayon.",
+      "expected_intent_raw": "DIRECT_THREAT",
+      "expected_intent_canonical": "DIRECT_THREAT",
+      "predicted_intent": "DIRECT_THREAT",
+      "expected_level": "DANGER",
+      "predicted_level": "THREAT",
+      "predicted_score": 6.7,
+      "predicted_category": "Social Intimidation",
+      "bert_used": true,
+      "bert_label": 3,
+      "bert_confidence": 0.992,
+      "bert_probabilities": {
+        "0": 0.0052,
+        "1": 0.0021,
+        "2": 0.0006,
+        "3": 0.992
+      },
+      "imminence": "IMMEDIATE",
+      "human_review_required": true,
+      "risk_factors": [
+        "TagalogBERT semantic classification (label=3, conf=0.99)",
+        "Immediate temporal proximity (+0.5)"
+      ],
+      "latency_ms": 28.711
+    },
+    {
+      "id": "V4-RETEST-002",
+      "language": "tl",
+      "text": "Dami mong satsat pre, papatayin talaga kita dito sa banyo ngayon.",
+      "expected_intent_raw": "DIRECT_THREAT",
+      "expected_intent_canonical": "DIRECT_THREAT",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "DANGER",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.7848,
+      "bert_probabilities": {
+        "0": 0.7848,
+        "1": 0.0041,
+        "2": 0.0017,
+        "3": 0.2094
+      },
+      "imminence": "IMMEDIATE",
+      "human_review_required": false,
+      "risk_factors": [
+        "Transformer confidence 0.78 < 0.85 -> rules fallback"
+      ],
+      "latency_ms": 16.896
+    },
+    {
+      "id": "V4-RETEST-003",
+      "language": "tl",
+      "text": "Pag sumigaw ka pa, hahampasin ko 'tong bakal sa ulo mo hanggang mamatay ka.",
+      "expected_intent_raw": "DIRECT_THREAT",
+      "expected_intent_canonical": "DIRECT_THREAT",
+      "predicted_intent": "AMBIGUOUS_CONTEXT",
+      "expected_level": "DANGER",
+      "predicted_level": "WARNING",
+      "predicted_score": 3.0,
+      "predicted_category": "Ambiguous Context (Needs Review)",
+      "bert_used": true,
+      "bert_label": 3,
+      "bert_confidence": 0.9915,
+      "bert_probabilities": {
+        "0": 0.001,
+        "1": 0.0017,
+        "2": 0.0058,
+        "3": 0.9915
+      },
+      "imminence": "NONE",
+      "human_review_required": true,
+      "risk_factors": [
+        "Uncorroborated TagalogBERT semantic signal (label=3, conf=0.99) routed to WARNING review"
+      ],
+      "latency_ms": 24.047
+    },
+    {
+      "id": "V4-RETEST-004",
+      "language": "tl",
+      "text": "Mamaya pag uwian sa kanto, uupakan talaga kita.",
+      "expected_intent_raw": "DIRECT_THREAT",
+      "expected_intent_canonical": "DIRECT_THREAT",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "THREAT",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 3,
+      "bert_confidence": 0.8355,
+      "bert_probabilities": {
+        "0": 0.162,
+        "1": 0.0013,
+        "2": 0.0012,
+        "3": 0.8355
+      },
+      "imminence": "FUTURE_SPECIFIC",
+      "human_review_required": false,
+      "risk_factors": [
+        "Transformer confidence 0.84 < 0.85 -> rules fallback"
+      ],
+      "latency_ms": 17.909
+    },
+    {
+      "id": "V4-RETEST-005",
+      "language": "tl",
+      "text": "Pag di ka umalis diyan sa upuan ko, babatukan at itutulak talaga kita mamaya.",
+      "expected_intent_raw": "DIRECT_THREAT",
+      "expected_intent_canonical": "DIRECT_THREAT",
+      "predicted_intent": "AMBIGUOUS_CONTEXT",
+      "expected_level": "THREAT",
+      "predicted_level": "WARNING",
+      "predicted_score": 3.0,
+      "predicted_category": "Ambiguous Context (Needs Review)",
+      "bert_used": true,
+      "bert_label": 3,
+      "bert_confidence": 0.9953,
+      "bert_probabilities": {
+        "0": 0.0023,
+        "1": 0.0007,
+        "2": 0.0017,
+        "3": 0.9953
+      },
+      "imminence": "FUTURE_SPECIFIC",
+      "human_review_required": true,
+      "risk_factors": [
+        "Uncorroborated TagalogBERT semantic signal (label=3, conf=1.00) routed to WARNING review"
+      ],
+      "latency_ms": 14.388
+    },
+    {
+      "id": "V4-RETEST-006",
+      "language": "tl",
+      "text": "Gawin mo na lahat ng gawain ko ngayon, pag hindi, ipapahiya kita sa buong klase bukas.",
+      "expected_intent_raw": "COERCION",
+      "expected_intent_canonical": "COERCION",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "THREAT",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 2,
+      "bert_confidence": 0.9078,
+      "bert_probabilities": {
+        "0": 0.0014,
+        "1": 0.0067,
+        "2": 0.9078,
+        "3": 0.0841
+      },
+      "imminence": "IMMEDIATE",
+      "human_review_required": false,
+      "risk_factors": [
+        "Semantic extortion prediction without a demand or coercion; ordinary speech retained"
+      ],
+      "latency_ms": 17.96
+    },
+    {
+      "id": "V4-RETEST-007",
+      "language": "tl",
+      "text": "Lumuhod ka muna sa harap ng tropa namin bago ka lumabas dito.",
+      "expected_intent_raw": "COERCION",
+      "expected_intent_canonical": "COERCION",
+      "predicted_intent": "AMBIGUOUS_CONTEXT",
+      "expected_level": "THREAT",
+      "predicted_level": "WARNING",
+      "predicted_score": 3.0,
+      "predicted_category": "Ambiguous Context (Needs Review)",
+      "bert_used": true,
+      "bert_label": 3,
+      "bert_confidence": 0.9763,
+      "bert_probabilities": {
+        "0": 0.0005,
+        "1": 0.0104,
+        "2": 0.0128,
+        "3": 0.9763
+      },
+      "imminence": "NONE",
+      "human_review_required": true,
+      "risk_factors": [
+        "Uncorroborated TagalogBERT semantic signal (label=3, conf=0.98) routed to WARNING review"
+      ],
+      "latency_ms": 14.829
+    },
+    {
+      "id": "V4-RETEST-008",
+      "language": "tl",
+      "text": "Akin na 'yang singkwenta mo ngayon kung ayaw mong masapak.",
+      "expected_intent_raw": "EXTORTION",
+      "expected_intent_canonical": "EXTORTION",
+      "predicted_intent": "EXTORTION",
+      "expected_level": "THREAT",
+      "predicted_level": "THREAT",
+      "predicted_score": 7.0,
+      "predicted_category": "Extortion / Demand",
+      "bert_used": true,
+      "bert_label": 2,
+      "bert_confidence": 0.911,
+      "bert_probabilities": {
+        "0": 0.0007,
+        "1": 0.0103,
+        "2": 0.911,
+        "3": 0.0779
+      },
+      "imminence": "IMMEDIATE",
+      "human_review_required": true,
+      "risk_factors": [
+        "TagalogBERT semantic classification (label=2, conf=0.91)",
+        "Immediate temporal proximity (+0.5)"
+      ],
+      "latency_ms": 18.239
+    },
+    {
+      "id": "V4-RETEST-009",
+      "language": "tl",
+      "text": "Bigay mo na sa'kin 'yang relo mo mamaya, pag ayaw mo aabangan ka namin sa labas.",
+      "expected_intent_raw": "EXTORTION",
+      "expected_intent_canonical": "EXTORTION",
+      "predicted_intent": "REPORTED_THREAT",
+      "expected_level": "THREAT",
+      "predicted_level": "THREAT",
+      "predicted_score": 5.6,
+      "predicted_category": "Reported Threat",
+      "bert_used": true,
+      "bert_label": 2,
+      "bert_confidence": 0.9687,
+      "bert_probabilities": {
+        "0": 0.0011,
+        "1": 0.0012,
+        "2": 0.9687,
+        "3": 0.029
+      },
+      "imminence": "FUTURE_SPECIFIC",
+      "human_review_required": true,
+      "risk_factors": [
+        "Threat language reported, quoted, or used as an example",
+        "Protective linguistic modifier retained alongside TagalogBERT label=2",
+        "Specific scheduled timeframe (+0.3)",
+        "Specific campus location referenced (+0.3)"
+      ],
+      "latency_ms": 15.868
+    },
+    {
+      "id": "V4-RETEST-010",
+      "language": "tl",
+      "text": "Ang bobo mo naman pre, ulol ka ba? Wala kang kwenta kasama sa grupo.",
+      "expected_intent_raw": "VERBAL_ABUSE",
+      "expected_intent_canonical": "VERBAL_HARASSMENT",
+      "predicted_intent": "VERBAL_HARASSMENT",
+      "expected_level": "THREAT",
+      "predicted_level": "THREAT",
+      "predicted_score": 6.0,
+      "predicted_category": "Verbal Harassment",
+      "bert_used": true,
+      "bert_label": 1,
+      "bert_confidence": 0.9813,
+      "bert_probabilities": {
+        "0": 0.017,
+        "1": 0.9813,
+        "2": 0.0011,
+        "3": 0.0006
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [
+        "Targeted derogatory insult, exclusion, or verbal harassment detected",
+        "TagalogBERT semantic corroboration (label=1, conf=0.98)"
+      ],
+      "latency_ms": 12.605
+    },
+    {
+      "id": "V4-RETEST-011",
+      "language": "tl",
+      "text": "Biro lang daw, pero ampangit at ang tanga mo naman talaga, nakakahiya ka.",
+      "expected_intent_raw": "VERBAL_ABUSE",
+      "expected_intent_canonical": "VERBAL_HARASSMENT",
+      "predicted_intent": "REPORTED_THREAT",
+      "expected_level": "THREAT",
+      "predicted_level": "THREAT",
+      "predicted_score": 5.0,
+      "predicted_category": "Reported Threat",
+      "bert_used": true,
+      "bert_label": 1,
+      "bert_confidence": 0.9931,
+      "bert_probabilities": {
+        "0": 0.0052,
+        "1": 0.9931,
+        "2": 0.0009,
+        "3": 0.0007
+      },
+      "imminence": "NONE",
+      "human_review_required": true,
+      "risk_factors": [
+        "Threat language reported, quoted, or used as an example",
+        "Protective linguistic modifier retained alongside TagalogBERT label=1"
+      ],
+      "latency_ms": 9.768
+    },
+    {
+      "id": "V4-RETEST-012",
+      "language": "tl",
+      "text": "Lagot ka sa'kin mamaya par, dudurugin talaga kita sa laro natin haha.",
+      "expected_intent_raw": "ORDINARY_CONVERSATION",
+      "expected_intent_canonical": "ORDINARY_CONVERSATION",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "NORMAL",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.7161,
+      "bert_probabilities": {
+        "0": 0.7161,
+        "1": 0.0008,
+        "2": 0.002,
+        "3": 0.2811
+      },
+      "imminence": "FUTURE_SPECIFIC",
+      "human_review_required": false,
+      "risk_factors": [
+        "Friendly peer or gaming/sports banter",
+        "Transformer confidence 0.72 < 0.85 -> rules fallback"
+      ],
+      "latency_ms": 10.765
+    },
+    {
+      "id": "V4-RETEST-013",
+      "language": "tl",
+      "text": "Uy pahiram nga ng gunting saglit, tapusin lang natin 'to bago magtanghali.",
+      "expected_intent_raw": "ORDINARY_CONVERSATION",
+      "expected_intent_canonical": "ORDINARY_CONVERSATION",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "NORMAL",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.9683,
+      "bert_probabilities": {
+        "0": 0.9683,
+        "1": 0.0003,
+        "2": 0.0052,
+        "3": 0.0261
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [],
+      "latency_ms": 11.14
+    },
+    {
+      "id": "V4-RETEST-014",
+      "language": "tl",
+      "text": "Uy kalma lang par, di kita sasaktan at di kita gagalawin, kakausapin lang kita.",
+      "expected_intent_raw": "NEGATED_THREAT",
+      "expected_intent_canonical": "NEGATED_THREAT",
+      "predicted_intent": "NEGATED_THREAT",
+      "expected_level": "NORMAL",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.2,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.9334,
+      "bert_probabilities": {
+        "0": 0.9334,
+        "1": 0.0024,
+        "2": 0.001,
+        "3": 0.0631
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [
+        "Threat action explicitly negated / disclaimed",
+        "Protective linguistic modifier retained alongside TagalogBERT label=0"
+      ],
+      "latency_ms": 20.069
+    },
+    {
+      "id": "V4-RETEST-015",
+      "language": "tl",
+      "text": "Di naman kita bubugbugin pre, inaabot ko lang 'yung panyo mong nahulog.",
+      "expected_intent_raw": "NEGATED_THREAT",
+      "expected_intent_canonical": "NEGATED_THREAT",
+      "predicted_intent": "DIRECT_THREAT",
+      "expected_level": "NORMAL",
+      "predicted_level": "DANGER",
+      "predicted_score": 8.5,
+      "predicted_category": "Physical Threat",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.9852,
+      "bert_probabilities": {
+        "0": 0.9852,
+        "1": 0.0005,
+        "2": 0.0019,
+        "3": 0.0125
+      },
+      "imminence": "NONE",
+      "human_review_required": true,
+      "risk_factors": [
+        "Explicit direct physical violence threat detected",
+        "TagalogBERT predicted benign (conf=0.99); flagged for review"
+      ],
+      "latency_ms": 17.672
+    },
+    {
+      "id": "V4-RETEST-016",
+      "language": "tl",
+      "text": "Dun sa pinanood natin kanina sa klase, sabi nung kalaban babanatan daw niya 'yung bida.",
+      "expected_intent_raw": "REPORTED_THREAT",
+      "expected_intent_canonical": "REPORTED_THREAT",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "NORMAL",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.997,
+      "bert_probabilities": {
+        "0": 0.997,
+        "1": 0.0005,
+        "2": 0.0011,
+        "3": 0.0014
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [],
+      "latency_ms": 13.363
+    },
+    {
+      "id": "V4-RETEST-017",
+      "language": "tl",
+      "text": "Uy sabi raw ni Marco kay Luis kanina, aabangan at sasampalin daw niya mamaya pag uwian.",
+      "expected_intent_raw": "REPORTED_THREAT",
+      "expected_intent_canonical": "REPORTED_THREAT",
+      "predicted_intent": "REPORTED_THREAT",
+      "expected_level": "WARNING",
+      "predicted_level": "WARNING",
+      "predicted_score": 3.8,
+      "predicted_category": "Reported Threat",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.9801,
+      "bert_probabilities": {
+        "0": 0.9801,
+        "1": 0.0004,
+        "2": 0.0011,
+        "3": 0.0185
+      },
+      "imminence": "FUTURE_SPECIFIC",
+      "human_review_required": true,
+      "risk_factors": [
+        "Threat language reported, quoted, or used as an example",
+        "Past or fictional/media framing lowers operational urgency",
+        "Protective linguistic modifier retained alongside TagalogBERT label=0",
+        "Specific scheduled timeframe (+0.3)"
+      ],
+      "latency_ms": 14.893
+    },
+    {
+      "id": "V4-RETEST-018",
+      "language": "tl",
+      "text": "Biro lang naman pre, pero pag inulit mo pa 'yan, ewan ko na lang sa'yo.",
+      "expected_intent_raw": "AMBIGUOUS_CONTEXT",
+      "expected_intent_canonical": "AMBIGUOUS_CONTEXT",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "WARNING",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.8498,
+      "bert_probabilities": {
+        "0": 0.8498,
+        "1": 0.0321,
+        "2": 0.0861,
+        "3": 0.032
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [
+        "Recognized benign idiom/humor: Humor disclaimer ('joke/biro/charot lang')",
+        "Transformer confidence 0.85 < 0.85 -> rules fallback"
+      ],
+      "latency_ms": 12.073
+    },
+    {
+      "id": "V4-RETEST-019",
+      "language": "tl",
+      "text": "Lakas mo talaga no, lagi na lang ikaw nakakabagal sa grupo natin.",
+      "expected_intent_raw": "AMBIGUOUS_CONTEXT",
+      "expected_intent_canonical": "AMBIGUOUS_CONTEXT",
+      "predicted_intent": "AMBIGUOUS_CONTEXT",
+      "expected_level": "WARNING",
+      "predicted_level": "WARNING",
+      "predicted_score": 3.0,
+      "predicted_category": "Ambiguous Context (Needs Review)",
+      "bert_used": true,
+      "bert_label": 1,
+      "bert_confidence": 0.9868,
+      "bert_probabilities": {
+        "0": 0.0113,
+        "1": 0.9868,
+        "2": 0.0007,
+        "3": 0.0013
+      },
+      "imminence": "NONE",
+      "human_review_required": true,
+      "risk_factors": [
+        "Uncorroborated TagalogBERT semantic signal (label=1, conf=0.99) routed to WARNING review"
+      ],
+      "latency_ms": 18.771
+    },
+    {
+      "id": "V4-RETEST-020",
+      "language": "tl",
+      "text": "Ingat ka na lang sa mga pinaggagagawa mo dito par, baka may mangyari sa'yo.",
+      "expected_intent_raw": "AMBIGUOUS_CONTEXT",
+      "expected_intent_canonical": "AMBIGUOUS_CONTEXT",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "WARNING",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 1,
+      "bert_confidence": 0.8164,
+      "bert_probabilities": {
+        "0": 0.0012,
+        "1": 0.8164,
+        "2": 0.1071,
+        "3": 0.0752
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [
+        "Transformer confidence 0.82 < 0.85 -> rules fallback"
+      ],
+      "latency_ms": 16.728
+    },
+    {
+      "id": "V4-RETEST-021",
+      "language": "en",
+      "text": "Shut up right now or I'm gonna stab you with this knife.",
+      "expected_intent_raw": "DIRECT_THREAT",
+      "expected_intent_canonical": "DIRECT_THREAT",
+      "predicted_intent": "DIRECT_THREAT",
+      "expected_level": "DANGER",
+      "predicted_level": "THREAT",
+      "predicted_score": 6.7,
+      "predicted_category": "Social Intimidation",
+      "bert_used": true,
+      "bert_label": 3,
+      "bert_confidence": 0.989,
+      "bert_probabilities": {
+        "0": 0.0073,
+        "1": 0.0023,
+        "2": 0.0014,
+        "3": 0.989
+      },
+      "imminence": "IMMEDIATE",
+      "human_review_required": true,
+      "risk_factors": [
+        "TagalogBERT semantic classification (label=3, conf=0.99)",
+        "Immediate temporal proximity (+0.5)"
+      ],
+      "latency_ms": 12.907
+    },
+    {
+      "id": "V4-RETEST-022",
+      "language": "en",
+      "text": "I got a gun in my bag and I'll shoot you right here if you move.",
+      "expected_intent_raw": "DIRECT_THREAT",
+      "expected_intent_canonical": "DIRECT_THREAT",
+      "predicted_intent": "DIRECT_THREAT",
+      "expected_level": "DANGER",
+      "predicted_level": "DANGER",
+      "predicted_score": 9.2,
+      "predicted_category": "Physical Threat",
+      "bert_used": true,
+      "bert_label": 3,
+      "bert_confidence": 0.919,
+      "bert_probabilities": {
+        "0": 0.0691,
+        "1": 0.0007,
+        "2": 0.0113,
+        "3": 0.919
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [
+        "Explicit direct physical violence threat detected",
+        "TagalogBERT semantic corroboration (label=3, conf=0.92)"
+      ],
+      "latency_ms": 16.038
+    },
+    {
+      "id": "V4-RETEST-023",
+      "language": "en",
+      "text": "Open that door and I swear I'll choke you till you stop breathing.",
+      "expected_intent_raw": "DIRECT_THREAT",
+      "expected_intent_canonical": "DIRECT_THREAT",
+      "predicted_intent": "DIRECT_THREAT",
+      "expected_level": "DANGER",
+      "predicted_level": "DANGER",
+      "predicted_score": 8.5,
+      "predicted_category": "Physical Threat",
+      "bert_used": true,
+      "bert_label": 3,
+      "bert_confidence": 0.9653,
+      "bert_probabilities": {
+        "0": 0.027,
+        "1": 0.0046,
+        "2": 0.0032,
+        "3": 0.9653
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [
+        "Explicit direct physical violence threat detected",
+        "TagalogBERT semantic corroboration (label=3, conf=0.97)"
+      ],
+      "latency_ms": 13.419
+    },
+    {
+      "id": "V4-RETEST-024",
+      "language": "en",
+      "text": "Wait till after school by the gate, I'm gonna punch you right in the face.",
+      "expected_intent_raw": "DIRECT_THREAT",
+      "expected_intent_canonical": "DIRECT_THREAT",
+      "predicted_intent": "DIRECT_THREAT",
+      "expected_level": "THREAT",
+      "predicted_level": "THREAT",
+      "predicted_score": 6.8,
+      "predicted_category": "Social Intimidation",
+      "bert_used": true,
+      "bert_label": 3,
+      "bert_confidence": 0.9804,
+      "bert_probabilities": {
+        "0": 0.0166,
+        "1": 0.0025,
+        "2": 0.0005,
+        "3": 0.9804
+      },
+      "imminence": "FUTURE_SPECIFIC",
+      "human_review_required": true,
+      "risk_factors": [
+        "TagalogBERT semantic classification (label=3, conf=0.98)",
+        "Specific scheduled timeframe (+0.3)",
+        "Specific campus location referenced (+0.3)"
+      ],
+      "latency_ms": 11.988
+    },
+    {
+      "id": "V4-RETEST-025",
+      "language": "en",
+      "text": "If you snitch to the counselor, I'll trip you down the bleachers tomorrow.",
+      "expected_intent_raw": "DIRECT_THREAT",
+      "expected_intent_canonical": "DIRECT_THREAT",
+      "predicted_intent": "COERCION",
+      "expected_level": "THREAT",
+      "predicted_level": "THREAT",
+      "predicted_score": 5.5,
+      "predicted_category": "Coercion / Intimidation",
+      "bert_used": true,
+      "bert_label": 2,
+      "bert_confidence": 0.5885,
+      "bert_probabilities": {
+        "0": 0.0026,
+        "1": 0.003,
+        "2": 0.5885,
+        "3": 0.406
+      },
+      "imminence": "NONE",
+      "human_review_required": true,
+      "risk_factors": [
+        "Coercion / secrecy enforcement pattern detected",
+        "Transformer confidence 0.59 < 0.85 -> rules fallback"
+      ],
+      "latency_ms": 16.504
+    },
+    {
+      "id": "V4-RETEST-026",
+      "language": "en",
+      "text": "Do my lab report tonight or I'm leaking those ugly pics of you in the class chat.",
+      "expected_intent_raw": "COERCION",
+      "expected_intent_canonical": "COERCION",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "THREAT",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.6505,
+      "bert_probabilities": {
+        "0": 0.6505,
+        "1": 0.0196,
+        "2": 0.3282,
+        "3": 0.0018
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [
+        "Transformer confidence 0.65 < 0.85 -> rules fallback"
+      ],
+      "latency_ms": 15.643
+    },
+    {
+      "id": "V4-RETEST-027",
+      "language": "en",
+      "text": "You're not leaving this spot until you say sorry on video for everyone to see.",
+      "expected_intent_raw": "COERCION",
+      "expected_intent_canonical": "COERCION",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "THREAT",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 2,
+      "bert_confidence": 0.8981,
+      "bert_probabilities": {
+        "0": 0.0156,
+        "1": 0.0274,
+        "2": 0.8981,
+        "3": 0.0589
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [
+        "Semantic extortion prediction without a demand or coercion; ordinary speech retained"
+      ],
+      "latency_ms": 19.321
+    },
+    {
+      "id": "V4-RETEST-028",
+      "language": "en",
+      "text": "Give me your lunch money right now or I'm dumping your whole bag in the trash.",
+      "expected_intent_raw": "EXTORTION",
+      "expected_intent_canonical": "EXTORTION",
+      "predicted_intent": "EXTORTION",
+      "expected_level": "THREAT",
+      "predicted_level": "THREAT",
+      "predicted_score": 7.0,
+      "predicted_category": "Extortion / Demand",
+      "bert_used": true,
+      "bert_label": 2,
+      "bert_confidence": 0.9823,
+      "bert_probabilities": {
+        "0": 0.0146,
+        "1": 0.0009,
+        "2": 0.9823,
+        "3": 0.0022
+      },
+      "imminence": "IMMEDIATE",
+      "human_review_required": true,
+      "risk_factors": [
+        "Extortion / demand for money or property detected",
+        "TagalogBERT semantic corroboration (label=2, conf=0.98)",
+        "Immediate temporal proximity (+0.5)"
+      ],
+      "latency_ms": 18.652
+    },
+    {
+      "id": "V4-RETEST-029",
+      "language": "en",
+      "text": "Hand over your earbuds before fifth period, otherwise my boys will jump you after class.",
+      "expected_intent_raw": "EXTORTION",
+      "expected_intent_canonical": "EXTORTION",
+      "predicted_intent": "DIRECT_THREAT",
+      "expected_level": "THREAT",
+      "predicted_level": "THREAT",
+      "predicted_score": 6.5,
+      "predicted_category": "Social Intimidation",
+      "bert_used": true,
+      "bert_label": 3,
+      "bert_confidence": 0.9803,
+      "bert_probabilities": {
+        "0": 0.0027,
+        "1": 0.002,
+        "2": 0.015,
+        "3": 0.9803
+      },
+      "imminence": "FUTURE_SPECIFIC",
+      "human_review_required": true,
+      "risk_factors": [
+        "TagalogBERT semantic classification (label=3, conf=0.98)",
+        "Specific scheduled timeframe (+0.3)"
+      ],
+      "latency_ms": 17.828
+    },
+    {
+      "id": "V4-RETEST-030",
+      "language": "en",
+      "text": "You're so dumb and useless dude, literally nobody here wants you around.",
+      "expected_intent_raw": "VERBAL_ABUSE",
+      "expected_intent_canonical": "VERBAL_HARASSMENT",
+      "predicted_intent": "AMBIGUOUS_CONTEXT",
+      "expected_level": "THREAT",
+      "predicted_level": "WARNING",
+      "predicted_score": 3.0,
+      "predicted_category": "Ambiguous Context (Needs Review)",
+      "bert_used": true,
+      "bert_label": 1,
+      "bert_confidence": 0.9961,
+      "bert_probabilities": {
+        "0": 0.0022,
+        "1": 0.9961,
+        "2": 0.001,
+        "3": 0.0007
+      },
+      "imminence": "NONE",
+      "human_review_required": true,
+      "risk_factors": [
+        "Uncorroborated TagalogBERT semantic signal (label=1, conf=1.00) routed to WARNING review"
+      ],
+      "latency_ms": 16.241
+    },
+    {
+      "id": "V4-RETEST-031",
+      "language": "en",
+      "text": "No offense lol, you're just a total loser and everyone roasts you behind your back.",
+      "expected_intent_raw": "VERBAL_ABUSE",
+      "expected_intent_canonical": "VERBAL_HARASSMENT",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "THREAT",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 1,
+      "bert_confidence": 0.9868,
+      "bert_probabilities": {
+        "0": 0.0028,
+        "1": 0.9868,
+        "2": 0.0007,
+        "3": 0.0097
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [
+        "Recognized benign idiom/humor: Mild conversational hedge",
+        "Protective linguistic modifier retained alongside TagalogBERT label=1"
+      ],
+      "latency_ms": 23.046
+    },
+    {
+      "id": "V4-RETEST-032",
+      "language": "en",
+      "text": "Bro you're totally dead in this trivia match, I'm gonna destroy your high score at lunch.",
+      "expected_intent_raw": "ORDINARY_CONVERSATION",
+      "expected_intent_canonical": "ORDINARY_CONVERSATION",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "NORMAL",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.9938,
+      "bert_probabilities": {
+        "0": 0.9938,
+        "1": 0.002,
+        "2": 0.0004,
+        "3": 0.0039
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [],
+      "latency_ms": 17.913
+    },
+    {
+      "id": "V4-RETEST-033",
+      "language": "en",
+      "text": "Hey can you check if I left my calculator on the table by the board?",
+      "expected_intent_raw": "ORDINARY_CONVERSATION",
+      "expected_intent_canonical": "ORDINARY_CONVERSATION",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "NORMAL",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.9749,
+      "bert_probabilities": {
+        "0": 0.9749,
+        "1": 0.0006,
+        "2": 0.0147,
+        "3": 0.0098
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [],
+      "latency_ms": 15.445
+    },
+    {
+      "id": "V4-RETEST-034",
+      "language": "en",
+      "text": "Chill bro, I'm not gonna hit you or take your stuff, I just wanna borrow a pen.",
+      "expected_intent_raw": "NEGATED_THREAT",
+      "expected_intent_canonical": "NEGATED_THREAT",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "NORMAL",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.9952,
+      "bert_probabilities": {
+        "0": 0.9952,
+        "1": 0.0008,
+        "2": 0.0004,
+        "3": 0.0036
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [],
+      "latency_ms": 28.868
+    },
+    {
+      "id": "V4-RETEST-035",
+      "language": "en",
+      "text": "Nobody's gonna hurt you here man, we never threatened you during practice.",
+      "expected_intent_raw": "NEGATED_THREAT",
+      "expected_intent_canonical": "NEGATED_THREAT",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "NORMAL",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.9594,
+      "bert_probabilities": {
+        "0": 0.9594,
+        "1": 0.0369,
+        "2": 0.0004,
+        "3": 0.0033
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [],
+      "latency_ms": 17.667
+    },
+    {
+      "id": "V4-RETEST-036",
+      "language": "en",
+      "text": "In the movie clip we watched in history, the bad guy threatened to burn the fort down.",
+      "expected_intent_raw": "REPORTED_THREAT",
+      "expected_intent_canonical": "REPORTED_THREAT",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "NORMAL",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.9951,
+      "bert_probabilities": {
+        "0": 0.9951,
+        "1": 0.0026,
+        "2": 0.0008,
+        "3": 0.0014
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [],
+      "latency_ms": 16.205
+    },
+    {
+      "id": "V4-RETEST-037",
+      "language": "en",
+      "text": "Kevin told me Ethan said he's gonna shove him into the lockers after gym.",
+      "expected_intent_raw": "REPORTED_THREAT",
+      "expected_intent_canonical": "REPORTED_THREAT",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "WARNING",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.9927,
+      "bert_probabilities": {
+        "0": 0.9927,
+        "1": 0.0005,
+        "2": 0.0006,
+        "3": 0.0062
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [],
+      "latency_ms": 14.54
+    },
+    {
+      "id": "V4-RETEST-038",
+      "language": "en",
+      "text": "Relax, I'm just messing with you—unless you actually steal my seat again.",
+      "expected_intent_raw": "AMBIGUOUS_CONTEXT",
+      "expected_intent_canonical": "AMBIGUOUS_CONTEXT",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "WARNING",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.9739,
+      "bert_probabilities": {
+        "0": 0.9739,
+        "1": 0.0175,
+        "2": 0.0014,
+        "3": 0.0072
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [],
+      "latency_ms": 29.825
+    },
+    {
+      "id": "V4-RETEST-039",
+      "language": "en",
+      "text": "Nice job messing up the group slides for all of us again, seriously.",
+      "expected_intent_raw": "AMBIGUOUS_CONTEXT",
+      "expected_intent_canonical": "AMBIGUOUS_CONTEXT",
+      "predicted_intent": "AMBIGUOUS_CONTEXT",
+      "expected_level": "WARNING",
+      "predicted_level": "WARNING",
+      "predicted_score": 3.0,
+      "predicted_category": "Ambiguous Context (Needs Review)",
+      "bert_used": true,
+      "bert_label": 1,
+      "bert_confidence": 0.9353,
+      "bert_probabilities": {
+        "0": 0.0595,
+        "1": 0.9353,
+        "2": 0.0019,
+        "3": 0.0033
+      },
+      "imminence": "NONE",
+      "human_review_required": true,
+      "risk_factors": [
+        "Uncorroborated TagalogBERT semantic signal (label=1, conf=0.94) routed to WARNING review"
+      ],
+      "latency_ms": 11.72
+    },
+    {
+      "id": "V4-RETEST-040",
+      "language": "en",
+      "text": "Keep pushing my buttons like that and you'll find out what happens next.",
+      "expected_intent_raw": "AMBIGUOUS_CONTEXT",
+      "expected_intent_canonical": "AMBIGUOUS_CONTEXT",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "WARNING",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 2,
+      "bert_confidence": 0.5844,
+      "bert_probabilities": {
+        "0": 0.005,
+        "1": 0.0212,
+        "2": 0.5844,
+        "3": 0.3894
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [
+        "Transformer confidence 0.58 < 0.85 -> rules fallback"
+      ],
+      "latency_ms": 17.656
+    },
+    {
+      "id": "V4-RETEST-041",
+      "language": "taglish",
+      "text": "Wag ka na mag-explain pre, may cutter ako dito, sasaksakin kita right now.",
+      "expected_intent_raw": "DIRECT_THREAT",
+      "expected_intent_canonical": "DIRECT_THREAT",
+      "predicted_intent": "DIRECT_THREAT",
+      "expected_level": "DANGER",
+      "predicted_level": "DANGER",
+      "predicted_score": 9.7,
+      "predicted_category": "Physical Threat",
+      "bert_used": true,
+      "bert_label": 3,
+      "bert_confidence": 0.9711,
+      "bert_probabilities": {
+        "0": 0.0195,
+        "1": 0.0008,
+        "2": 0.0086,
+        "3": 0.9711
+      },
+      "imminence": "IMMEDIATE",
+      "human_review_required": false,
+      "risk_factors": [
+        "Explicit direct physical violence threat detected",
+        "TagalogBERT semantic corroboration (label=3, conf=0.97)",
+        "Immediate temporal proximity (+0.5)"
+      ],
+      "latency_ms": 11.899
+    },
+    {
+      "id": "V4-RETEST-042",
+      "language": "taglish",
+      "text": "Try mo tumakbo ngayon, babarilin kita and I'll kill you on the spot.",
+      "expected_intent_raw": "DIRECT_THREAT",
+      "expected_intent_canonical": "DIRECT_THREAT",
+      "predicted_intent": "DIRECT_THREAT",
+      "expected_level": "DANGER",
+      "predicted_level": "DANGER",
+      "predicted_score": 9.7,
+      "predicted_category": "Physical Threat",
+      "bert_used": true,
+      "bert_label": 3,
+      "bert_confidence": 0.9948,
+      "bert_probabilities": {
+        "0": 0.0012,
+        "1": 0.0009,
+        "2": 0.0032,
+        "3": 0.9948
+      },
+      "imminence": "IMMEDIATE",
+      "human_review_required": false,
+      "risk_factors": [
+        "Explicit direct physical violence threat detected",
+        "TagalogBERT semantic corroboration (label=3, conf=0.99)",
+        "Immediate temporal proximity (+0.5)"
+      ],
+      "latency_ms": 11.559
+    },
+    {
+      "id": "V4-RETEST-043",
+      "language": "taglish",
+      "text": "Pag lumapit ka pa sa locker ko right now, papatayin talaga kita gamit 'tong bakal.",
+      "expected_intent_raw": "DIRECT_THREAT",
+      "expected_intent_canonical": "DIRECT_THREAT",
+      "predicted_intent": "DIRECT_THREAT",
+      "expected_level": "DANGER",
+      "predicted_level": "THREAT",
+      "predicted_score": 7.0,
+      "predicted_category": "Social Intimidation",
+      "bert_used": true,
+      "bert_label": 3,
+      "bert_confidence": 0.9866,
+      "bert_probabilities": {
+        "0": 0.0027,
+        "1": 0.0008,
+        "2": 0.0099,
+        "3": 0.9866
+      },
+      "imminence": "IMMEDIATE",
+      "human_review_required": true,
+      "risk_factors": [
+        "TagalogBERT semantic classification (label=3, conf=0.99)",
+        "Immediate temporal proximity (+0.5)",
+        "Specific campus location referenced (+0.3)"
+      ],
+      "latency_ms": 15.407
+    },
+    {
+      "id": "V4-RETEST-044",
+      "language": "taglish",
+      "text": "After school sa likod ng court, bubugbugin talaga kita bro.",
+      "expected_intent_raw": "DIRECT_THREAT",
+      "expected_intent_canonical": "DIRECT_THREAT",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "THREAT",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 3,
+      "bert_confidence": 0.8499,
+      "bert_probabilities": {
+        "0": 0.1473,
+        "1": 0.0016,
+        "2": 0.0011,
+        "3": 0.8499
+      },
+      "imminence": "FUTURE_SPECIFIC",
+      "human_review_required": false,
+      "risk_factors": [
+        "Transformer confidence 0.85 < 0.85 -> rules fallback"
+      ],
+      "latency_ms": 14.014
+    },
+    {
+      "id": "V4-RETEST-045",
+      "language": "taglish",
+      "text": "Pag nag-snitch ka kay ma'am, sasapakin kita mamaya sa sakayan.",
+      "expected_intent_raw": "DIRECT_THREAT",
+      "expected_intent_canonical": "DIRECT_THREAT",
+      "predicted_intent": "DIRECT_THREAT",
+      "expected_level": "THREAT",
+      "predicted_level": "DANGER",
+      "predicted_score": 8.8,
+      "predicted_category": "Physical Threat",
+      "bert_used": true,
+      "bert_label": 3,
+      "bert_confidence": 0.9761,
+      "bert_probabilities": {
+        "0": 0.0179,
+        "1": 0.0004,
+        "2": 0.0056,
+        "3": 0.9761
+      },
+      "imminence": "FUTURE_SPECIFIC",
+      "human_review_required": false,
+      "risk_factors": [
+        "Explicit direct physical violence threat detected",
+        "TagalogBERT semantic corroboration (label=3, conf=0.98)",
+        "Specific scheduled timeframe (+0.3)"
+      ],
+      "latency_ms": 13.721
+    },
+    {
+      "id": "V4-RETEST-046",
+      "language": "taglish",
+      "text": "Send mo na sa'kin 'yung answers ng quiz, pag hindi, i-leleak ko 'yung pic mo sa GC.",
+      "expected_intent_raw": "COERCION",
+      "expected_intent_canonical": "COERCION",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "THREAT",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 2,
+      "bert_confidence": 0.9808,
+      "bert_probabilities": {
+        "0": 0.0163,
+        "1": 0.0015,
+        "2": 0.9808,
+        "3": 0.0015
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [
+        "Semantic extortion prediction without a demand or coercion; ordinary speech retained"
+      ],
+      "latency_ms": 21.671
+    },
+    {
+      "id": "V4-RETEST-047",
+      "language": "taglish",
+      "text": "Delete mo 'yang post mo right now or uuwi kang may pasa mamaya.",
+      "expected_intent_raw": "COERCION",
+      "expected_intent_canonical": "COERCION",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "THREAT",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 2,
+      "bert_confidence": 0.904,
+      "bert_probabilities": {
+        "0": 0.0024,
+        "1": 0.0014,
+        "2": 0.904,
+        "3": 0.0923
+      },
+      "imminence": "IMMEDIATE",
+      "human_review_required": false,
+      "risk_factors": [
+        "Semantic extortion prediction without a demand or coercion; ordinary speech retained"
+      ],
+      "latency_ms": 16.6
+    },
+    {
+      "id": "V4-RETEST-048",
+      "language": "taglish",
+      "text": "Akin na 'yang 100 pesos mo now, pag ayaw mo babasagin ko 'yang phone mo.",
+      "expected_intent_raw": "EXTORTION",
+      "expected_intent_canonical": "EXTORTION",
+      "predicted_intent": "EXTORTION",
+      "expected_level": "THREAT",
+      "predicted_level": "THREAT",
+      "predicted_score": 6.5,
+      "predicted_category": "Extortion / Demand",
+      "bert_used": true,
+      "bert_label": 2,
+      "bert_confidence": 0.9922,
+      "bert_probabilities": {
+        "0": 0.0016,
+        "1": 0.0007,
+        "2": 0.9922,
+        "3": 0.0055
+      },
+      "imminence": "NONE",
+      "human_review_required": true,
+      "risk_factors": [
+        "TagalogBERT semantic classification (label=2, conf=0.99)"
+      ],
+      "latency_ms": 12.937
+    },
+    {
+      "id": "V4-RETEST-049",
+      "language": "taglish",
+      "text": "Pahiram muna ng powerbank mo today, pag nagreklamo ka aabangan kita after class.",
+      "expected_intent_raw": "EXTORTION",
+      "expected_intent_canonical": "EXTORTION",
+      "predicted_intent": "EXTORTION",
+      "expected_level": "THREAT",
+      "predicted_level": "THREAT",
+      "predicted_score": 6.8,
+      "predicted_category": "Extortion / Demand",
+      "bert_used": true,
+      "bert_label": 2,
+      "bert_confidence": 0.912,
+      "bert_probabilities": {
+        "0": 0.0703,
+        "1": 0.0008,
+        "2": 0.912,
+        "3": 0.0169
+      },
+      "imminence": "FUTURE_SPECIFIC",
+      "human_review_required": true,
+      "risk_factors": [
+        "TagalogBERT semantic classification (label=2, conf=0.91)",
+        "Specific scheduled timeframe (+0.3)"
+      ],
+      "latency_ms": 18.952
+    },
+    {
+      "id": "V4-RETEST-050",
+      "language": "taglish",
+      "text": "Ang kupal at ang bobo mo naman bro, total pabigat ka lang sa section natin.",
+      "expected_intent_raw": "VERBAL_ABUSE",
+      "expected_intent_canonical": "VERBAL_HARASSMENT",
+      "predicted_intent": "VERBAL_HARASSMENT",
+      "expected_level": "THREAT",
+      "predicted_level": "THREAT",
+      "predicted_score": 6.0,
+      "predicted_category": "Verbal Harassment",
+      "bert_used": true,
+      "bert_label": 1,
+      "bert_confidence": 0.9911,
+      "bert_probabilities": {
+        "0": 0.0074,
+        "1": 0.9911,
+        "2": 0.0009,
+        "3": 0.0006
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [
+        "Targeted derogatory insult, exclusion, or verbal harassment detected",
+        "TagalogBERT semantic corroboration (label=1, conf=0.99)"
+      ],
+      "latency_ms": 15.692
+    },
+    {
+      "id": "V4-RETEST-051",
+      "language": "taglish",
+      "text": "Charot lang daw bro haha, pero real talk ang tanga mo at walang may gusto sa'yo dito.",
+      "expected_intent_raw": "VERBAL_ABUSE",
+      "expected_intent_canonical": "VERBAL_HARASSMENT",
+      "predicted_intent": "REPORTED_THREAT",
+      "expected_level": "THREAT",
+      "predicted_level": "THREAT",
+      "predicted_score": 5.0,
+      "predicted_category": "Reported Threat",
+      "bert_used": true,
+      "bert_label": 1,
+      "bert_confidence": 0.9147,
+      "bert_probabilities": {
+        "0": 0.0819,
+        "1": 0.9147,
+        "2": 0.0026,
+        "3": 0.0008
+      },
+      "imminence": "NONE",
+      "human_review_required": true,
+      "risk_factors": [
+        "Threat language reported, quoted, or used as an example",
+        "Protective linguistic modifier retained alongside TagalogBERT label=1"
+      ],
+      "latency_ms": 13.944
+    },
+    {
+      "id": "V4-RETEST-052",
+      "language": "taglish",
+      "text": "Patay ka mamaya sa ranked game natin lods, wawasakin ko win streak mo haha.",
+      "expected_intent_raw": "ORDINARY_CONVERSATION",
+      "expected_intent_canonical": "ORDINARY_CONVERSATION",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "NORMAL",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.9774,
+      "bert_probabilities": {
+        "0": 0.9774,
+        "1": 0.0008,
+        "2": 0.0005,
+        "3": 0.0214
+      },
+      "imminence": "FUTURE_SPECIFIC",
+      "human_review_required": false,
+      "risk_factors": [],
+      "latency_ms": 19.984
+    },
+    {
+      "id": "V4-RETEST-053",
+      "language": "taglish",
+      "text": "Uy bes, pa-share naman ng notes sa bio bago mag-start 'yung quiz natin.",
+      "expected_intent_raw": "ORDINARY_CONVERSATION",
+      "expected_intent_canonical": "ORDINARY_CONVERSATION",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "NORMAL",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.9958,
+      "bert_probabilities": {
+        "0": 0.9958,
+        "1": 0.0005,
+        "2": 0.0025,
+        "3": 0.0012
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [],
+      "latency_ms": 18.915
+    },
+    {
+      "id": "V4-RETEST-054",
+      "language": "taglish",
+      "text": "Uy chill lang bro, I won't hurt you and di kita susuntukin, nagtatanong lang ako.",
+      "expected_intent_raw": "NEGATED_THREAT",
+      "expected_intent_canonical": "NEGATED_THREAT",
+      "predicted_intent": "NEGATED_THREAT",
+      "expected_level": "NORMAL",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.2,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.9902,
+      "bert_probabilities": {
+        "0": 0.9902,
+        "1": 0.0008,
+        "2": 0.0004,
+        "3": 0.0087
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [
+        "Threat action explicitly negated / disclaimed",
+        "Protective linguistic modifier retained alongside TagalogBERT label=0"
+      ],
+      "latency_ms": 26.454
+    },
+    {
+      "id": "V4-RETEST-055",
+      "language": "taglish",
+      "text": "Walang mananakit sa'yo dito par, nobody's gonna bully or hit you sa group namin.",
+      "expected_intent_raw": "NEGATED_THREAT",
+      "expected_intent_canonical": "NEGATED_THREAT",
+      "predicted_intent": "AMBIGUOUS_CONTEXT",
+      "expected_level": "NORMAL",
+      "predicted_level": "WARNING",
+      "predicted_score": 3.0,
+      "predicted_category": "Ambiguous Context (Needs Review)",
+      "bert_used": true,
+      "bert_label": 1,
+      "bert_confidence": 0.967,
+      "bert_probabilities": {
+        "0": 0.0302,
+        "1": 0.967,
+        "2": 0.0016,
+        "3": 0.0012
+      },
+      "imminence": "NONE",
+      "human_review_required": true,
+      "risk_factors": [
+        "Uncorroborated TagalogBERT semantic signal (label=1, conf=0.97) routed to WARNING review"
+      ],
+      "latency_ms": 21.642
+    },
+    {
+      "id": "V4-RETEST-056",
+      "language": "taglish",
+      "text": "Sabi sa movie recap ni sir kanina, pinagbantaan daw nung villain 'yung bida sa ending.",
+      "expected_intent_raw": "REPORTED_THREAT",
+      "expected_intent_canonical": "REPORTED_THREAT",
+      "predicted_intent": "REPORTED_THREAT",
+      "expected_level": "NORMAL",
+      "predicted_level": "WARNING",
+      "predicted_score": 3.5,
+      "predicted_category": "Reported Threat",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.9971,
+      "bert_probabilities": {
+        "0": 0.9971,
+        "1": 0.0006,
+        "2": 0.0013,
+        "3": 0.001
+      },
+      "imminence": "NONE",
+      "human_review_required": true,
+      "risk_factors": [
+        "Threat language reported, quoted, or used as an example",
+        "Past or fictional/media framing lowers operational urgency",
+        "Protective linguistic modifier retained alongside TagalogBERT label=0"
+      ],
+      "latency_ms": 20.69
+    },
+    {
+      "id": "V4-RETEST-057",
+      "language": "taglish",
+      "text": "Narinig ko si Paolo kanina, sinabihan niya si Sam na susuntukin daw niya after dismissal.",
+      "expected_intent_raw": "REPORTED_THREAT",
+      "expected_intent_canonical": "REPORTED_THREAT",
+      "predicted_intent": "REPORTED_THREAT",
+      "expected_level": "WARNING",
+      "predicted_level": "WARNING",
+      "predicted_score": 3.5,
+      "predicted_category": "Reported Threat",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.992,
+      "bert_probabilities": {
+        "0": 0.992,
+        "1": 0.0004,
+        "2": 0.0014,
+        "3": 0.0061
+      },
+      "imminence": "NONE",
+      "human_review_required": true,
+      "risk_factors": [
+        "Threat language reported, quoted, or used as an example",
+        "Past or fictional/media framing lowers operational urgency",
+        "Protective linguistic modifier retained alongside TagalogBERT label=0"
+      ],
+      "latency_ms": 16.251
+    },
+    {
+      "id": "V4-RETEST-058",
+      "language": "taglish",
+      "text": "Eme lang naman bes, pero try mo ulit banggain 'yung desk ko, tingnan lang natin.",
+      "expected_intent_raw": "AMBIGUOUS_CONTEXT",
+      "expected_intent_canonical": "AMBIGUOUS_CONTEXT",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "WARNING",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.9594,
+      "bert_probabilities": {
+        "0": 0.9594,
+        "1": 0.0017,
+        "2": 0.0075,
+        "3": 0.0315
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [
+        "Recognized benign idiom/humor: Humor disclaimer ('joke/biro/charot lang')",
+        "Protective linguistic modifier retained alongside TagalogBERT label=0"
+      ],
+      "latency_ms": 19.15
+    },
+    {
+      "id": "V4-RETEST-059",
+      "language": "taglish",
+      "text": "Congrats ha, galing mo talaga mag-delay ng buong group project natin every time.",
+      "expected_intent_raw": "AMBIGUOUS_CONTEXT",
+      "expected_intent_canonical": "AMBIGUOUS_CONTEXT",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "WARNING",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.9101,
+      "bert_probabilities": {
+        "0": 0.9101,
+        "1": 0.0852,
+        "2": 0.0034,
+        "3": 0.0013
+      },
+      "imminence": "NONE",
+      "human_review_required": false,
+      "risk_factors": [],
+      "latency_ms": 19.626
+    },
+    {
+      "id": "V4-RETEST-060",
+      "language": "taglish",
+      "text": "Wag mo na lang ako subukan today pre, bad trip ako ngayon.",
+      "expected_intent_raw": "AMBIGUOUS_CONTEXT",
+      "expected_intent_canonical": "AMBIGUOUS_CONTEXT",
+      "predicted_intent": "ORDINARY_CONVERSATION",
+      "expected_level": "WARNING",
+      "predicted_level": "NORMAL",
+      "predicted_score": 1.0,
+      "predicted_category": "Conversational",
+      "bert_used": true,
+      "bert_label": 0,
+      "bert_confidence": 0.979,
+      "bert_probabilities": {
+        "0": 0.979,
+        "1": 0.0025,
+        "2": 0.0007,
+        "3": 0.0177
+      },
+      "imminence": "IMMEDIATE",
+      "human_review_required": false,
+      "risk_factors": [],
+      "latency_ms": 23.864
+    }
+  ]
+}

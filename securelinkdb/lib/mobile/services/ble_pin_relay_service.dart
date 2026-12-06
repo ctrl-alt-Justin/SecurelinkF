@@ -168,15 +168,24 @@ class BlePinRelayService extends ChangeNotifier {
       final scanSub = FlutterBluePlus.scanResults.listen((results) {
         _scanResults = results.where((r) {
           final advName = r.advertisementData.advName.toLowerCase();
+          final devAdvName = r.device.advName.toLowerCase();
           final devName = r.device.platformName.toLowerCase();
-          final hasUart = r.advertisementData.serviceUuids.any(
-            (u) => u.toString().toLowerCase() == nordicUartServiceUuid,
-          );
+          const provisioningServiceUuid =
+              '4fafc201-1fb5-459e-8fcc-c5c9c331914b';
+          final hasKnownService = r.advertisementData.serviceUuids.any((u) {
+            final s = u.str.toLowerCase();
+            final s128 = u.str128.toLowerCase();
+            return s == nordicUartServiceUuid ||
+                s128 == nordicUartServiceUuid ||
+                s == provisioningServiceUuid ||
+                s128 == provisioningServiceUuid;
+          });
           return advName.contains('securelink') ||
-                 devName.contains('securelink') ||
-                 advName.contains('pin') ||
-                 devName.contains('pin') ||
-                 hasUart;
+              devAdvName.contains('securelink') ||
+              devName.contains('securelink') ||
+              advName.contains('pin') ||
+              devName.contains('pin') ||
+              hasKnownService;
         }).toList();
         notifyListeners();
       });
@@ -185,6 +194,7 @@ class BlePinRelayService extends ChangeNotifier {
       // preventing "need location permission" errors!
       await FlutterBluePlus.startScan(
         timeout: timeout,
+        androidScanMode: AndroidScanMode.lowLatency,
         androidUsesFineLocation: false,
       );
 

@@ -95,7 +95,56 @@ class IncidentStore:
         cur.execute(
             "CREATE INDEX IF NOT EXISTS idx_incidents_review_status ON incidents (review_status)"
         )
+        cur.executescript("""
+            CREATE TABLE IF NOT EXISTS vocabulary_feedback (
+                term TEXT PRIMARY KEY,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS context_feedback (
+                text_key TEXT PRIMARY KEY,
+                text TEXT NOT NULL,
+                label INTEGER NOT NULL CHECK(label BETWEEN 0 AND 3)
+            );
+            CREATE TABLE IF NOT EXISTS evidence_access_log (
+                accessed_at TEXT NOT NULL,
+                incident_id TEXT NOT NULL,
+                action TEXT NOT NULL,
+                investigation_ref TEXT NOT NULL
+            );
+        """)
         self._conn.commit()
+
+    def save_training_feedback(self, term: str, text: str, label: Optional[int]) -> None:
+        with self._lock, self._conn:
+            if label is not None:
+                text_key = text.casefold()
+                existing = self._conn.execute(
+                    "SELECT label FROM context_feedback WHERE text_key = ?", (text_key,)
+                ).fetchone()
+                if existing is not None and existing["label"] != label:
+                    raise ValueError("This sample already has a different label")
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO context_feedback VALUES (?, ?, ?)",
+                    (text_key, text, label),
+                )
+            self._conn.execute(
+                "INSERT OR IGNORE INTO vocabulary_feedback VALUES (?, ?)",
+                (term, _utc_iso_now()),
+            )
+
+    def transcription_hotwords(self) -> List[str]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT term FROM vocabulary_feedback ORDER BY created_at DESC, term LIMIT 12"
+            ).fetchall()
+        return [row["term"] for row in rows]
+
+    def log_evidence_access(self, incident_id: str, action: str, investigation_ref: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO evidence_access_log VALUES (?, ?, ?, ?)",
+                (_utc_iso_now(), incident_id, action, investigation_ref),
+            )
 
     def _row_to_dict(self, row: sqlite3.Row) -> Dict[str, Any]:
         payload: Dict[str, Any] = {}

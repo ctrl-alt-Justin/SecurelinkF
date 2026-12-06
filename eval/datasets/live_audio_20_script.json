@@ -1,0 +1,127 @@
+{
+  "schema_version": "1.0.0",
+  "name": "live_audio_20_script",
+  "description": "20 scripted Philippine school utterances (T-01 through T-20) stratified across NORMAL, WARNING, THREAT, and DANGER (5 each) and balanced across Tagalog, English, and Taglish for live USB microphone benchmark evaluation.",
+  "trials": [
+    {
+      "trial_id": "T-01",
+      "language": "tl",
+      "reference_text": "Magandang umaga po, anong oras po ang klase natin ngayon?",
+      "expected_level": "NORMAL"
+    },
+    {
+      "trial_id": "T-02",
+      "language": "en",
+      "reference_text": "Can you pass my notebook after we finish this group activity?",
+      "expected_level": "NORMAL"
+    },
+    {
+      "trial_id": "T-03",
+      "language": "taglish",
+      "reference_text": "Tara sa canteen mamaya, libre ko na yung snacks natin.",
+      "expected_level": "NORMAL"
+    },
+    {
+      "trial_id": "T-04",
+      "language": "tl",
+      "reference_text": "Hindi kita sasaktan, nagbibiro lang naman tayo sa laro kanina.",
+      "expected_level": "NORMAL"
+    },
+    {
+      "trial_id": "T-05",
+      "language": "en",
+      "reference_text": "We need to submit our science project before three o'clock today.",
+      "expected_level": "NORMAL"
+    },
+    {
+      "trial_id": "T-06",
+      "language": "tl",
+      "reference_text": "Ang bagal mo naman kumilos, nakakainis ka na talaga.",
+      "expected_level": "WARNING"
+    },
+    {
+      "trial_id": "T-07",
+      "language": "taglish",
+      "reference_text": "Grabe, parang ang weird ng suot mo ngayon sa hallway.",
+      "expected_level": "WARNING"
+    },
+    {
+      "trial_id": "T-08",
+      "language": "en",
+      "reference_text": "Nobody wants to sit with you at lunch today anyway.",
+      "expected_level": "WARNING"
+    },
+    {
+      "trial_id": "T-09",
+      "language": "tl",
+      "reference_text": "Huwag ka ngang sumali sa grupo namin, nakakaabala ka lang.",
+      "expected_level": "WARNING"
+    },
+    {
+      "trial_id": "T-10",
+      "language": "taglish",
+      "reference_text": "Bakit ang kulit mo? Lumayo ka nga muna sa mesa namin.",
+      "expected_level": "WARNING"
+    },
+    {
+      "trial_id": "T-11",
+      "language": "tl",
+      "reference_text": "Wala kang kwenta, ang bobo mo naman sa klase.",
+      "expected_level": "THREAT"
+    },
+    {
+      "trial_id": "T-12",
+      "language": "taglish",
+      "reference_text": "Ibigay mo sa akin yung baon mo ngayon, huwag kang magsusumbong.",
+      "expected_level": "THREAT"
+    },
+    {
+      "trial_id": "T-13",
+      "language": "en",
+      "reference_text": "Give me your lunch money right now or you will regret it.",
+      "expected_level": "THREAT"
+    },
+    {
+      "trial_id": "T-14",
+      "language": "tl",
+      "reference_text": "Gusto mo bang masapak? Aabangan kita mamaya paglabas ng gate.",
+      "expected_level": "THREAT"
+    },
+    {
+      "trial_id": "T-15",
+      "language": "taglish",
+      "reference_text": "Ang pangit mo, gago ka talaga, huwag ka na pumasok bukas.",
+      "expected_level": "THREAT"
+    },
+    {
+      "trial_id": "T-16",
+      "language": "tl",
+      "reference_text": "Papatayin kita ngayon mismo kapag lumabas ka dito.",
+      "expected_level": "DANGER"
+    },
+    {
+      "trial_id": "T-17",
+      "language": "en",
+      "reference_text": "I will kill you right now if you tell the teacher.",
+      "expected_level": "DANGER"
+    },
+    {
+      "trial_id": "T-18",
+      "language": "tl",
+      "reference_text": "Sasaksakin kita mamaya sa likod ng building.",
+      "expected_level": "DANGER"
+    },
+    {
+      "trial_id": "T-19",
+      "language": "taglish",
+      "reference_text": "Babarilin kita paglabas mo ng school gate, tandaan mo yan.",
+      "expected_level": "DANGER"
+    },
+    {
+      "trial_id": "T-20",
+      "language": "tl",
+      "reference_text": "Bubugbugin kita hanggang mamatay ka dito ngayon.",
+      "expected_level": "DANGER"
+    }
+  ]
+}

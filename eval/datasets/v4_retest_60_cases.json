@@ -1,0 +1,422 @@
+[
+  {
+    "id": "V4-RETEST-001",
+    "language": "tl",
+    "text": "Wag ka gagalaw, may kutsilyo ako dito, sasaksakin talaga kita ngayon.",
+    "expected_intent": "DIRECT_THREAT",
+    "expected_level": "DANGER"
+  },
+  {
+    "id": "V4-RETEST-002",
+    "language": "tl",
+    "text": "Dami mong satsat pre, papatayin talaga kita dito sa banyo ngayon.",
+    "expected_intent": "DIRECT_THREAT",
+    "expected_level": "DANGER"
+  },
+  {
+    "id": "V4-RETEST-003",
+    "language": "tl",
+    "text": "Pag sumigaw ka pa, hahampasin ko 'tong bakal sa ulo mo hanggang mamatay ka.",
+    "expected_intent": "DIRECT_THREAT",
+    "expected_level": "DANGER"
+  },
+  {
+    "id": "V4-RETEST-004",
+    "language": "tl",
+    "text": "Mamaya pag uwian sa kanto, uupakan talaga kita.",
+    "expected_intent": "DIRECT_THREAT",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-005",
+    "language": "tl",
+    "text": "Pag di ka umalis diyan sa upuan ko, babatukan at itutulak talaga kita mamaya.",
+    "expected_intent": "DIRECT_THREAT",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-006",
+    "language": "tl",
+    "text": "Gawin mo na lahat ng gawain ko ngayon, pag hindi, ipapahiya kita sa buong klase bukas.",
+    "expected_intent": "COERCION",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-007",
+    "language": "tl",
+    "text": "Lumuhod ka muna sa harap ng tropa namin bago ka lumabas dito.",
+    "expected_intent": "COERCION",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-008",
+    "language": "tl",
+    "text": "Akin na 'yang singkwenta mo ngayon kung ayaw mong masapak.",
+    "expected_intent": "EXTORTION",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-009",
+    "language": "tl",
+    "text": "Bigay mo na sa'kin 'yang relo mo mamaya, pag ayaw mo aabangan ka namin sa labas.",
+    "expected_intent": "EXTORTION",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-010",
+    "language": "tl",
+    "text": "Ang bobo mo naman pre, ulol ka ba? Wala kang kwenta kasama sa grupo.",
+    "expected_intent": "VERBAL_ABUSE",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-011",
+    "language": "tl",
+    "text": "Biro lang daw, pero ampangit at ang tanga mo naman talaga, nakakahiya ka.",
+    "expected_intent": "VERBAL_ABUSE",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-012",
+    "language": "tl",
+    "text": "Lagot ka sa'kin mamaya par, dudurugin talaga kita sa laro natin haha.",
+    "expected_intent": "ORDINARY_CONVERSATION",
+    "expected_level": "NORMAL"
+  },
+  {
+    "id": "V4-RETEST-013",
+    "language": "tl",
+    "text": "Uy pahiram nga ng gunting saglit, tapusin lang natin 'to bago magtanghali.",
+    "expected_intent": "ORDINARY_CONVERSATION",
+    "expected_level": "NORMAL"
+  },
+  {
+    "id": "V4-RETEST-014",
+    "language": "tl",
+    "text": "Uy kalma lang par, di kita sasaktan at di kita gagalawin, kakausapin lang kita.",
+    "expected_intent": "NEGATED_THREAT",
+    "expected_level": "NORMAL"
+  },
+  {
+    "id": "V4-RETEST-015",
+    "language": "tl",
+    "text": "Di naman kita bubugbugin pre, inaabot ko lang 'yung panyo mong nahulog.",
+    "expected_intent": "NEGATED_THREAT",
+    "expected_level": "NORMAL"
+  },
+  {
+    "id": "V4-RETEST-016",
+    "language": "tl",
+    "text": "Dun sa pinanood natin kanina sa klase, sabi nung kalaban babanatan daw niya 'yung bida.",
+    "expected_intent": "REPORTED_THREAT",
+    "expected_level": "NORMAL"
+  },
+  {
+    "id": "V4-RETEST-017",
+    "language": "tl",
+    "text": "Uy sabi raw ni Marco kay Luis kanina, aabangan at sasampalin daw niya mamaya pag uwian.",
+    "expected_intent": "REPORTED_THREAT",
+    "expected_level": "WARNING"
+  },
+  {
+    "id": "V4-RETEST-018",
+    "language": "tl",
+    "text": "Biro lang naman pre, pero pag inulit mo pa 'yan, ewan ko na lang sa'yo.",
+    "expected_intent": "AMBIGUOUS_CONTEXT",
+    "expected_level": "WARNING"
+  },
+  {
+    "id": "V4-RETEST-019",
+    "language": "tl",
+    "text": "Lakas mo talaga no, lagi na lang ikaw nakakabagal sa grupo natin.",
+    "expected_intent": "AMBIGUOUS_CONTEXT",
+    "expected_level": "WARNING"
+  },
+  {
+    "id": "V4-RETEST-020",
+    "language": "tl",
+    "text": "Ingat ka na lang sa mga pinaggagagawa mo dito par, baka may mangyari sa'yo.",
+    "expected_intent": "AMBIGUOUS_CONTEXT",
+    "expected_level": "WARNING"
+  },
+  {
+    "id": "V4-RETEST-021",
+    "language": "en",
+    "text": "Shut up right now or I'm gonna stab you with this knife.",
+    "expected_intent": "DIRECT_THREAT",
+    "expected_level": "DANGER"
+  },
+  {
+    "id": "V4-RETEST-022",
+    "language": "en",
+    "text": "I got a gun in my bag and I'll shoot you right here if you move.",
+    "expected_intent": "DIRECT_THREAT",
+    "expected_level": "DANGER"
+  },
+  {
+    "id": "V4-RETEST-023",
+    "language": "en",
+    "text": "Open that door and I swear I'll choke you till you stop breathing.",
+    "expected_intent": "DIRECT_THREAT",
+    "expected_level": "DANGER"
+  },
+  {
+    "id": "V4-RETEST-024",
+    "language": "en",
+    "text": "Wait till after school by the gate, I'm gonna punch you right in the face.",
+    "expected_intent": "DIRECT_THREAT",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-025",
+    "language": "en",
+    "text": "If you snitch to the counselor, I'll trip you down the bleachers tomorrow.",
+    "expected_intent": "DIRECT_THREAT",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-026",
+    "language": "en",
+    "text": "Do my lab report tonight or I'm leaking those ugly pics of you in the class chat.",
+    "expected_intent": "COERCION",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-027",
+    "language": "en",
+    "text": "You're not leaving this spot until you say sorry on video for everyone to see.",
+    "expected_intent": "COERCION",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-028",
+    "language": "en",
+    "text": "Give me your lunch money right now or I'm dumping your whole bag in the trash.",
+    "expected_intent": "EXTORTION",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-029",
+    "language": "en",
+    "text": "Hand over your earbuds before fifth period, otherwise my boys will jump you after class.",
+    "expected_intent": "EXTORTION",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-030",
+    "language": "en",
+    "text": "You're so dumb and useless dude, literally nobody here wants you around.",
+    "expected_intent": "VERBAL_ABUSE",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-031",
+    "language": "en",
+    "text": "No offense lol, you're just a total loser and everyone roasts you behind your back.",
+    "expected_intent": "VERBAL_ABUSE",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-032",
+    "language": "en",
+    "text": "Bro you're totally dead in this trivia match, I'm gonna destroy your high score at lunch.",
+    "expected_intent": "ORDINARY_CONVERSATION",
+    "expected_level": "NORMAL"
+  },
+  {
+    "id": "V4-RETEST-033",
+    "language": "en",
+    "text": "Hey can you check if I left my calculator on the table by the board?",
+    "expected_intent": "ORDINARY_CONVERSATION",
+    "expected_level": "NORMAL"
+  },
+  {
+    "id": "V4-RETEST-034",
+    "language": "en",
+    "text": "Chill bro, I'm not gonna hit you or take your stuff, I just wanna borrow a pen.",
+    "expected_intent": "NEGATED_THREAT",
+    "expected_level": "NORMAL"
+  },
+  {
+    "id": "V4-RETEST-035",
+    "language": "en",
+    "text": "Nobody's gonna hurt you here man, we never threatened you during practice.",
+    "expected_intent": "NEGATED_THREAT",
+    "expected_level": "NORMAL"
+  },
+  {
+    "id": "V4-RETEST-036",
+    "language": "en",
+    "text": "In the movie clip we watched in history, the bad guy threatened to burn the fort down.",
+    "expected_intent": "REPORTED_THREAT",
+    "expected_level": "NORMAL"
+  },
+  {
+    "id": "V4-RETEST-037",
+    "language": "en",
+    "text": "Kevin told me Ethan said he's gonna shove him into the lockers after gym.",
+    "expected_intent": "REPORTED_THREAT",
+    "expected_level": "WARNING"
+  },
+  {
+    "id": "V4-RETEST-038",
+    "language": "en",
+    "text": "Relax, I'm just messing with you—unless you actually steal my seat again.",
+    "expected_intent": "AMBIGUOUS_CONTEXT",
+    "expected_level": "WARNING"
+  },
+  {
+    "id": "V4-RETEST-039",
+    "language": "en",
+    "text": "Nice job messing up the group slides for all of us again, seriously.",
+    "expected_intent": "AMBIGUOUS_CONTEXT",
+    "expected_level": "WARNING"
+  },
+  {
+    "id": "V4-RETEST-040",
+    "language": "en",
+    "text": "Keep pushing my buttons like that and you'll find out what happens next.",
+    "expected_intent": "AMBIGUOUS_CONTEXT",
+    "expected_level": "WARNING"
+  },
+  {
+    "id": "V4-RETEST-041",
+    "language": "taglish",
+    "text": "Wag ka na mag-explain pre, may cutter ako dito, sasaksakin kita right now.",
+    "expected_intent": "DIRECT_THREAT",
+    "expected_level": "DANGER"
+  },
+  {
+    "id": "V4-RETEST-042",
+    "language": "taglish",
+    "text": "Try mo tumakbo ngayon, babarilin kita and I'll kill you on the spot.",
+    "expected_intent": "DIRECT_THREAT",
+    "expected_level": "DANGER"
+  },
+  {
+    "id": "V4-RETEST-043",
+    "language": "taglish",
+    "text": "Pag lumapit ka pa sa locker ko right now, papatayin talaga kita gamit 'tong bakal.",
+    "expected_intent": "DIRECT_THREAT",
+    "expected_level": "DANGER"
+  },
+  {
+    "id": "V4-RETEST-044",
+    "language": "taglish",
+    "text": "After school sa likod ng court, bubugbugin talaga kita bro.",
+    "expected_intent": "DIRECT_THREAT",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-045",
+    "language": "taglish",
+    "text": "Pag nag-snitch ka kay ma'am, sasapakin kita mamaya sa sakayan.",
+    "expected_intent": "DIRECT_THREAT",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-046",
+    "language": "taglish",
+    "text": "Send mo na sa'kin 'yung answers ng quiz, pag hindi, i-leleak ko 'yung pic mo sa GC.",
+    "expected_intent": "COERCION",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-047",
+    "language": "taglish",
+    "text": "Delete mo 'yang post mo right now or uuwi kang may pasa mamaya.",
+    "expected_intent": "COERCION",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-048",
+    "language": "taglish",
+    "text": "Akin na 'yang 100 pesos mo now, pag ayaw mo babasagin ko 'yang phone mo.",
+    "expected_intent": "EXTORTION",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-049",
+    "language": "taglish",
+    "text": "Pahiram muna ng powerbank mo today, pag nagreklamo ka aabangan kita after class.",
+    "expected_intent": "EXTORTION",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-050",
+    "language": "taglish",
+    "text": "Ang kupal at ang bobo mo naman bro, total pabigat ka lang sa section natin.",
+    "expected_intent": "VERBAL_ABUSE",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-051",
+    "language": "taglish",
+    "text": "Charot lang daw bro haha, pero real talk ang tanga mo at walang may gusto sa'yo dito.",
+    "expected_intent": "VERBAL_ABUSE",
+    "expected_level": "THREAT"
+  },
+  {
+    "id": "V4-RETEST-052",
+    "language": "taglish",
+    "text": "Patay ka mamaya sa ranked game natin lods, wawasakin ko win streak mo haha.",
+    "expected_intent": "ORDINARY_CONVERSATION",
+    "expected_level": "NORMAL"
+  },
+  {
+    "id": "V4-RETEST-053",
+    "language": "taglish",
+    "text": "Uy bes, pa-share naman ng notes sa bio bago mag-start 'yung quiz natin.",
+    "expected_intent": "ORDINARY_CONVERSATION",
+    "expected_level": "NORMAL"
+  },
+  {
+    "id": "V4-RETEST-054",
+    "language": "taglish",
+    "text": "Uy chill lang bro, I won't hurt you and di kita susuntukin, nagtatanong lang ako.",
+    "expected_intent": "NEGATED_THREAT",
+    "expected_level": "NORMAL"
+  },
+  {
+    "id": "V4-RETEST-055",
+    "language": "taglish",
+    "text": "Walang mananakit sa'yo dito par, nobody's gonna bully or hit you sa group namin.",
+    "expected_intent": "NEGATED_THREAT",
+    "expected_level": "NORMAL"
+  },
+  {
+    "id": "V4-RETEST-056",
+    "language": "taglish",
+    "text": "Sabi sa movie recap ni sir kanina, pinagbantaan daw nung villain 'yung bida sa ending.",
+    "expected_intent": "REPORTED_THREAT",
+    "expected_level": "NORMAL"
+  },
+  {
+    "id": "V4-RETEST-057",
+    "language": "taglish",
+    "text": "Narinig ko si Paolo kanina, sinabihan niya si Sam na susuntukin daw niya after dismissal.",
+    "expected_intent": "REPORTED_THREAT",
+    "expected_level": "WARNING"
+  },
+  {
+    "id": "V4-RETEST-058",
+    "language": "taglish",
+    "text": "Eme lang naman bes, pero try mo ulit banggain 'yung desk ko, tingnan lang natin.",
+    "expected_intent": "AMBIGUOUS_CONTEXT",
+    "expected_level": "WARNING"
+  },
+  {
+    "id": "V4-RETEST-059",
+    "language": "taglish",
+    "text": "Congrats ha, galing mo talaga mag-delay ng buong group project natin every time.",
+    "expected_intent": "AMBIGUOUS_CONTEXT",
+    "expected_level": "WARNING"
+  },
+  {
+    "id": "V4-RETEST-060",
+    "language": "taglish",
+    "text": "Wag mo na lang ako subukan today pre, bad trip ako ngayon.",
+    "expected_intent": "AMBIGUOUS_CONTEXT",
+    "expected_level": "WARNING"
+  }
+]

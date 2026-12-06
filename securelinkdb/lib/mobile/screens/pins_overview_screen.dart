@@ -622,7 +622,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
     final devices = _filteredDevices;
     final total = _targetDevicePool.length;
     final online = _targetDevicePool.where((d) => d.online).length;
-    final standby = _targetDevicePool.where((d) => d.online && d.state.toUpperCase().contains('VAD')).length;
+    final standby = _targetDevicePool.where((d) => d.online && !d.muted && d.state.toUpperCase().contains('VAD')).length;
     final offline = total - online;
     final incidents = widget.service.pairedIncidents;
 
@@ -811,6 +811,143 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
                 ),
               ],
             ),
+          ),
+          const SizedBox(height: 12),
+
+          // Primary Pin Microphone Mute / Unmute Card
+          Builder(
+            builder: (context) {
+              final primaryPin = widget.service.primaryConnectedPin;
+              final hasPin = primaryPin != null;
+              final isMuted = hasPin && widget.service.isPinMutedFor(primaryPin.id);
+              final Color accentColor = !hasPin
+                  ? const Color(0xFF6B7280)
+                  : (isMuted ? const Color(0xFFFF5E72) : MobileDesignSystem.primaryGreenMint);
+              final String stateLabel = !hasPin ? 'OFFLINE' : (isMuted ? 'MIC MUTED' : 'LISTENING');
+
+              return Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: isMuted
+                        ? const [Color(0xFF2B1219), Color(0xFF170B10)]
+                        : const [Color(0xFF131B26), Color(0xFF0B1017)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: hasPin
+                        ? accentColor.withValues(alpha: 0.45)
+                        : Colors.white.withValues(alpha: 0.08),
+                    width: hasPin ? 1.2 : 1.0,
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: accentColor.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: accentColor.withValues(alpha: 0.4)),
+                          ),
+                          child: Icon(
+                            isMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
+                            color: accentColor,
+                            size: 19,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Text(
+                                    'PIN MICROPHONE',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 0.3,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: accentColor.withValues(alpha: 0.18),
+                                      borderRadius: BorderRadius.circular(5),
+                                      border: Border.all(color: accentColor.withValues(alpha: 0.45)),
+                                    ),
+                                    child: Text(
+                                      stateLabel,
+                                      style: TextStyle(
+                                        color: accentColor,
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: 0.3,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                !hasPin
+                                    ? 'No Smart Pin connected — connect a Pin to mute or unmute its mic'
+                                    : (isMuted
+                                        ? '${primaryPin.id} mic muted — speech capture & offline recording paused'
+                                        : '${primaryPin.id} listening for threats (${primaryPin.connectionSource ?? "DIRECT"})'),
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.65),
+                                  fontSize: 10.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: hasPin
+                            ? () => widget.service.setPinMuted(!isMuted, pinId: primaryPin.id)
+                            : null,
+                        icon: Icon(
+                          isMuted ? Icons.mic_rounded : Icons.mic_off_rounded,
+                          size: 17,
+                        ),
+                        label: Text(
+                          isMuted ? 'Unmute Pin Mic' : 'Mute Pin Mic',
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: isMuted
+                              ? MobileDesignSystem.primaryGreen
+                              : const Color(0xFFFF5E72),
+                          disabledBackgroundColor: Colors.white.withValues(alpha: 0.06),
+                          foregroundColor: Colors.white,
+                          disabledForegroundColor: Colors.white38,
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
           ),
           const SizedBox(height: 12),
 
@@ -1230,6 +1367,67 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
                             valueColor: AlwaysStoppedAnimation<Color>(dev.isBatteryValid ? dev.batteryColor : Colors.white24),
                             minHeight: 4.5,
                           ),
+                        ),
+                        const SizedBox(height: 10),
+                        Builder(
+                          builder: (context) {
+                            final devMuted = widget.service.isPinMutedFor(dev.id) || dev.muted;
+                            final devStateLabel = !dev.online
+                                ? 'OFFLINE'
+                                : (devMuted ? 'MIC MUTED' : 'LISTENING');
+                            final devAccent = !dev.online
+                                ? const Color(0xFF6B7280)
+                                : (devMuted ? const Color(0xFFFF5E72) : MobileDesignSystem.primaryGreenMint);
+                            return Row(
+                              children: [
+                                Icon(
+                                  devMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
+                                  size: 14,
+                                  color: devAccent,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  devStateLabel,
+                                  style: TextStyle(
+                                    color: devAccent,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.3,
+                                  ),
+                                ),
+                                const Spacer(),
+                                OutlinedButton.icon(
+                                  onPressed: dev.online
+                                      ? () => widget.service.setPinMuted(!devMuted, pinId: dev.id)
+                                      : null,
+                                  icon: Icon(
+                                    devMuted ? Icons.mic_rounded : Icons.mic_off_rounded,
+                                    size: 14,
+                                  ),
+                                  label: Text(
+                                    devMuted ? 'Unmute Pin Mic' : 'Mute Pin Mic',
+                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                                  ),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: dev.online
+                                        ? (devMuted ? MobileDesignSystem.primaryGreenMint : const Color(0xFFFF5E72))
+                                        : Colors.white38,
+                                    side: BorderSide(
+                                      color: dev.online
+                                          ? (devMuted
+                                              ? MobileDesignSystem.primaryGreenMint.withValues(alpha: 0.45)
+                                              : const Color(0xFFFF5E72).withValues(alpha: 0.45))
+                                          : Colors.white12,
+                                    ),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
                         ),
                         if (!widget.service.isPinPaired(dev.id)) ...[
                           const SizedBox(height: 12),

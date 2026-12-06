@@ -329,13 +329,24 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton.icon(
-                  onPressed: () {
-                    widget.service.deployCheckpoint(chk, target: selectedTarget);
+                  onPressed: () async {
+                    final messenger = ScaffoldMessenger.of(this.context);
                     Navigator.pop(ctx);
-                    ScaffoldMessenger.of(context).showSnackBar(
+                    final ok = await widget.service.deployCheckpoint(
+                      chk,
+                      target: selectedTarget,
+                    );
+                    if (!mounted) return;
+                    messenger.showSnackBar(
                       SnackBar(
-                        backgroundColor: const Color(0xFF131722),
-                        content: Text('Updating Wi-Fi "${chk.name}" on $selectedTarget...'),
+                        backgroundColor: ok
+                            ? const Color(0xFF131722)
+                            : const Color(0xFF991B1B),
+                        content: Text(
+                          ok
+                              ? 'Updating Wi-Fi "${chk.name}" on $selectedTarget...'
+                              : 'Failed to update Wi-Fi "${chk.name}": Pin SoftAP and Central System unreachable.',
+                        ),
                       ),
                     );
                   },

@@ -18,6 +18,7 @@ class DeviceStatus {
   final bool bleProximity;
   final String? relayedBy;
   final String? lastBleSeen;
+  final bool muted;
 
   const DeviceStatus({
     required this.id,
@@ -37,6 +38,7 @@ class DeviceStatus {
     this.bleProximity = false,
     this.relayedBy,
     this.lastBleSeen,
+    this.muted = false,
   });
 
   factory DeviceStatus.fromJson(Map<String, dynamic> json) {
@@ -67,6 +69,9 @@ class DeviceStatus {
     final bool relay = json['relay_online'] as bool? ??
         (connSource == 'MOBILE_BLE_RELAY' || bleProx);
     final int mv = json['batteryMv'] as int? ?? json['battery_mv'] as int? ?? -1;
+    final String stateStr = json['state'] as String? ?? 'STANDBY';
+    final bool isMuted =
+        (json['muted'] as bool?) ?? stateStr.toUpperCase().contains('MUTED');
 
     return DeviceStatus(
       id: json['id'] as String? ?? 'PIN-001',
@@ -75,7 +80,7 @@ class DeviceStatus {
       relayOnline: relay,
       battery: batt,
       batteryMv: mv,
-      state: json['state'] as String? ?? 'STANDBY',
+      state: stateStr,
       network: json['network'] as String? ?? 'Campus Wi-Fi',
       lastSeen: json['lastSeen'] as String? ?? 'Just now',
       cpuMhz: json['cpuMhz'] as int? ?? 160,
@@ -86,6 +91,7 @@ class DeviceStatus {
       bleProximity: bleProx,
       relayedBy: json['relayed_by'] as String?,
       lastBleSeen: json['last_ble_seen'] as String?,
+      muted: isMuted,
     );
   }
 
@@ -107,6 +113,7 @@ class DeviceStatus {
     'ble_proximity': bleProximity,
     'relayed_by': relayedBy,
     'last_ble_seen': lastBleSeen,
+    'muted': muted,
   };
 
   DeviceStatus copyWith({
@@ -127,6 +134,7 @@ class DeviceStatus {
     bool? bleProximity,
     String? relayedBy,
     String? lastBleSeen,
+    bool? muted,
   }) {
     return DeviceStatus(
       id: id ?? this.id,
@@ -146,6 +154,7 @@ class DeviceStatus {
       bleProximity: bleProximity ?? this.bleProximity,
       relayedBy: relayedBy ?? this.relayedBy,
       lastBleSeen: lastBleSeen ?? this.lastBleSeen,
+      muted: muted ?? this.muted,
     );
   }
 
@@ -184,6 +193,7 @@ class DeviceStatus {
   Color get stateColor {
     if (!online) return const Color(0xFF6B7280);
     final upper = state.toUpperCase();
+    if (muted || upper.contains('MUTED')) return const Color(0xFFFF5E72);
     if (upper.contains('STREAMING')) return const Color(0xFF00E5FF);
     if (upper.contains('ANALYZING') || upper.contains('WHISPER')) return const Color(0xFFA78BFA);
     if (upper.contains('UPDATING')) return const Color(0xFFFFB800);
@@ -242,7 +252,7 @@ class WifiCheckpoint {
     name: json['name'] as String? ?? 'Campus AP',
     ssid: json['ssid'] as String? ?? '',
     pass: json['pass'] as String? ?? '',
-    serverIp: json['server_ip'] as String? ?? '10.28.20.28',
+    serverIp: json['server_ip'] as String? ?? '',
     serverPort: json['server_port'] as int? ?? 8080,
     isDefault: json['is_default'] as bool? ?? false,
     lastDeployed: json['last_deployed'] as String?,

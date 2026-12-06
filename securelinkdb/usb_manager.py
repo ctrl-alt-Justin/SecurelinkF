@@ -516,6 +516,33 @@ class USBDeviceManager:
             logger.error(f"[USB-ERR] Unexpected danger trigger exception: {e}")
             return False
 
+    def send_mute_command(self, muted: bool, device_id: Optional[str] = None) -> bool:
+        """
+        Deliver SL:MUTE or SL:UNMUTE to the connected, authenticated USB Smart Pin.
+        Never raises on serial errors.
+        """
+        if not self.serial_port_open or not self.is_authenticated:
+            logger.warning(
+                "Skipping USB mute command for %s: port_open=%s, authenticated=%s",
+                device_id or self.device_id,
+                self.serial_port_open,
+                self.is_authenticated,
+            )
+            return False
+        if device_id and self.device_id and str(device_id).upper() != str(self.device_id).upper():
+            logger.warning(
+                "Skipping USB mute command: target device %s does not match active USB pin %s",
+                device_id,
+                self.device_id,
+            )
+            return False
+        cmd = "SL:MUTE" if muted else "SL:UNMUTE"
+        try:
+            return self.send_line(cmd)
+        except Exception as e:
+            logger.error(f"[USB-ERR] Unexpected mute command exception: {e}")
+            return False
+
     def _request_handshake(self):
         self._last_handshake_request_ts = time.monotonic()
         self._send_text("SL:HANDSHAKE:REQ\n")
@@ -815,6 +842,10 @@ class USBDeviceManager:
 
             if len(parts) >= 5:
                 self.vad_state = parts[4].strip()
+                if self.vad_state == "MIC MUTED":
+                    self.audio_streaming = False
+                    self.audio_accumulator.clear()
+                    self.seen_chunk_seqs.clear()
 
             # Parse extended hardware and VAD diagnostics from firmware (SL:PING:<batt>:<mv>:<vad>:<mic_ok>:<vad_ok>:<frames>:<peak>)
             if len(parts) >= 6:
@@ -861,8 +892,22 @@ class USBDeviceManager:
         elif not self.is_authenticated:
             return
 
+        elif cmd == "MIC" and self.is_authenticated and len(parts) >= 3:
+            if parts[2] == "MUTED":
+                self.vad_state = "MIC MUTED"
+                self.audio_streaming = False
+                self.audio_accumulator.clear()
+                self.seen_chunk_seqs.clear()
+            elif parts[2] == "UNMUTED":
+                self.vad_state = "VAD DISARMED" if self.vad_explicitly_disarmed else "VAD ARMED"
+            else:
+                return
+            self._emit_device_update(state=self.vad_state)
+
         # 3. Audio Stream Start: SL:STREAM_START:<seq>
         elif cmd in ("STREAM_START", "AUDIO_START"):
+            if self.vad_state == "MIC MUTED":
+                return
             try:
                 seq = int(parts[2]) if len(parts) >= 3 else 0
             except ValueError:
@@ -935,6 +980,8 @@ class USBDeviceManager:
             self.time_between_chunks_ms = (now - self.last_chunk_time) * 1000.0
         self.last_chunk_time = now
 
+        if self.vad_state == "MIC MUTED":
+            return
         if seq in self.seen_chunk_seqs:
             self.duplicate_chunks += 1
             logger.info(f"[USB-AUDIO] Duplicate audio chunk #{seq} ignored; re-acknowledging.")

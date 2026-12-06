@@ -1,12 +1,21 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 import 'mobile/securelink_mobile_app.dart';
 import 'mobile/services/mobile_server_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.light,
+      systemNavigationBarColor: Color(0xFF0A0C10),
+      systemNavigationBarIconBrightness: Brightness.light,
+    ),
+  );
   await MobileServerService().init();
 
   // If previewing on desktop, set a realistic mobile phone window dimension
@@ -14,10 +23,10 @@ void main() async {
     try {
       await windowManager.ensureInitialized();
       const options = WindowOptions(
-        size: Size(440, 880),
-        minimumSize: Size(380, 640),
+        size: Size(412, 880),
+        minimumSize: Size(360, 740),
         center: true,
-        backgroundColor: Color(0xFF090C14),
+        backgroundColor: Color(0xFF0A0C10),
         skipTaskbar: false,
         title: 'SecureLink Companion',
       );

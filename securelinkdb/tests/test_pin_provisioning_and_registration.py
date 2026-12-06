@@ -1620,7 +1620,7 @@ class TestPinRegistrationPromotion(unittest.IsolatedAsyncioTestCase):
 
         self.assertIn("WiFi.mode(WIFI_STA);\n    WiFi.setSleep(false);", code.replace("\r\n", "\n"))
         self.assertIn("triggerWsConnect = true;", code)
-        self.assertIn("WS_CONNECT_TIMEOUT_MS = 2000;", code)
+        self.assertIn("WS_CONNECT_TIMEOUT_MS = 10000;", code)
         self.assertIn("WIFI_PRE_ROLL_BYTES = 12800;", code)
         self.assertIn("WIFI_TAIL_PAD_MS = 280;", code)
         self.assertIn("WIFI_SILENCE_TIMEOUT_MS = WIFI_TAIL_PAD_MS;", code)
@@ -1718,9 +1718,9 @@ class TestPinRegistrationPromotion(unittest.IsolatedAsyncioTestCase):
         with open(esp32_file, "r", encoding="utf-8") as f:
             code = f.read()
 
-        self.assertIn("ws.enableHeartbeat(10000, 3000, 2);", code)
+        self.assertIn("ws.enableHeartbeat(15000, 10000, 3);", code)
         self.assertIn("WS_RECOVERY_WATCHDOG_MS = 20000;", code)
-        self.assertIn("WS_PONG_TIMEOUT_MS = 15000;", code)
+        self.assertIn("WS_PONG_TIMEOUT_MS = 30000;", code)
         self.assertIn("WS_MAX_SEND_FAILS = 3;", code)
         self.assertIn("? ((available > 16000) ? 20 : 25)", code)
         self.assertIn("sendOk = ws.sendBIN(streamTxBuf, BATCH_SIZE);", code)

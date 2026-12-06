@@ -1,0 +1,433 @@
+SECURELINK MANUSCRIPT REVISION MAP
+The revisions were applied to the Google Docs copy. The shared original was left untouched.
+Original: https://docs.google.com/document/d/1tuTtBqoLV9I9b_mgSNLnOXcFPvolHLc-TNlJV1NLUwI/edit
+Revised copy: https://docs.google.com/document/d/1HXQmBIBz1VH0i2OIr-uvZzmqKgxQJSMxe8HIytlK9_4/edit
+Baseline: active repository working tree based on abfeaf4, with local changes present during review.
+
+EDIT SCOPE
+Keep the title page, approval sheet, institutional front matter, native table of contents, section headings, native trial tables, graphics, and original document identity. The approval sheet already contains a December 5, 2026 passage statement. Confirm its wording with the institution before submission. The institutional front matter is outside this revision.
+
+TECHNICAL TRACE
+1. esp32code.txt — setupMicrophone(), audioRecordTask(), and loop(): I2S PDM to 16-bit mono PCM at 16 kHz. SpeexDSP VAD uses 20 ms frames. A rolling buffer provides USB pre-roll. Active speech reaches authenticated USB first. Conditional Wi-Fi and LittleFS branches remain in the firmware. BLE stub code and companion features do not establish use in the USB trial.
+2. esp32code.txt and securelinkdb/usb_manager.py — USB serial configured at 115200. Firmware frames audio and waits for acknowledgments. The host reconstructs streams and calls the completion callback. The configured CDC baud is not a measured transfer rate.
+3. securelinkdb/server.py — process_audio_buffer() handles waveform conversion, filtering, normalization, optional denoising, Faster-Whisper, and transcript quality gates. securelinkdb/nsnet2.py wraps the optional ONNX model. Default host processing is DSP-only.
+4. securelinkdb/train.py and securelinkdb/context_engine.py — jcblaise/roberta-tagalog-base is the training default. The local checkpoint is optional for inference. Deterministic signals and model probabilities inform intent. score_threat() combines intent, context, recurrence, and guardrails.
+5. securelinkdb/server.py, securelinkdb/incident_store.py, and securelinkdb/lib/main.dart — host writes eligible media, SQLite stores incident and review metadata, and Flutter receives events via the local /ui WebSocket. Ordinary speech preview and uncertain review have different handling. Optional network services do not represent validated performance.
+
+OUTSTANDING EVIDENCE
+[ ] Match each of the ten trial IDs to an approved recording timestamp, reference utterance, actual ASR output, independent label, event trace, and score.
+[ ] Record firmware and application versions, classifier checkpoint, runtime device, Whisper settings, denoising flags, badge and USB setup, and host specs.
+[ ] Document acoustic conditions, trial protocol, participant roles and consent, setting, and dates.
+[ ] Obtain balanced independently labeled audio and report denominators, ASR WER, classification precision/recall/F1, false-positive and false-negative rates, and per-language limitations.
+[ ] Record synchronized timestamps for segment capture, final transcript, scoring, and dashboard display. Measure completed and interrupted USB streams and physical unplug/replug recovery.
+[ ] Verify the installed battery and sensing circuit, run battery-only duration tests with predefined workload and cutoff, and record USB charging status.
+[ ] Prepare approved screenshots linked to trials. Update the original architecture illustrations to the current USB data path and refresh native TOC page numbers after final layout review.
+[ ] Confirm ethics authorization, lawful processing and recording safeguards, access restrictions, media and metadata retention, and any documented professional validation if claimed.
+[ ] Confirm receipt-backed materials, trial figures, and institutional front-matter dates.
+
+PARAGRAPH REVISIONS
+Offsets identify the pre-edit Google Docs UTF-16 paragraph locations. Empty replacements indicate obsolete draft text removed from the copy. Native table revisions follow.
+
+Abstract
+[1519] SecureLink is a prototype wearable badge that flags potentially harmful verbal interactions for human review. The Seeed Studio XIAO ESP32S3 Sense samples its digital microphone at 16 kHz and uses firmware voice activity detection to select speech segments. In the USB configuration examined in this study, a USB serial connection carries mono PCM to a local FastAPI host. The host preprocesses audio, transcribes speech with Faster-Whisper, and combines rules with a locally loaded Tagalog RoBERTa classifier when available. A contextual scorer assigns one of four review levels for presentation in a Flutter dashboard. The manuscript records ten preliminary or live demonstration cases. These cases illustrate the workflow, but missing paired references and run logs prevent defensible estimates of speech recognition accuracy, live classification accuracy, end-to-end latency, and battery runtime. A separate repository text benchmark provides preliminary evidence of scoring behavior and exposes missed threats and false alarms. The prototype supports review of flagged speech and does not establish that bullying occurred or that the system prevents it.
+[2393] Keywords: wearable systems, voice activity detection, automatic speech recognition, Tagalog RoBERTa, verbal harassment
+
+List of Figures
+[3101] Figure 2. Original Conceptual Design
+[3214] Figure 4. Original Badge Flowchart
+[3261] Figure 5. Original Data-Flow Diagram
+[3388] Figure 7. Project Gantt Chart
+Figure 8. SecureLink Prototype Hardware Setup
+Figure 9. Detection Workflow Example
+Figure 10. Dashboard Classification Example
+
+List of Tables
+[3461] Table 1. Evaluation Units and Evidence
+[3491] Table 2. Implemented Incident-Level Thresholds
+[3530] (Remove obsolete draft text.)
+[3576] Table 3. Technical Measures and Required Evidence
+[3619] Table 4. Initial Prototype Materials Cost
+[3685] Table 5. Reported Preliminary Controlled Demonstrations
+[3769] Table 6. Reported Live Demonstrations, Group 1
+[3847] Table 7. Reported Live Demonstrations, Group 2
+Table 8. Interpretation of Review Levels
+Table 9. Selected Base Scores in the Current Context Engine
+
+Introduction
+[3951] School bullying can compromise student safety, participation, and learning. UNESCO (2019) reported that nearly one in three students in its international evidence base had experienced peer bullying during the preceding month. Verbal forms include insults, threats, and humiliating remarks, whose meaning depends on who is addressed and how the interaction unfolds.
+[4803] In the Philippines, the Anti-Bullying Act of 2013 directs elementary and secondary schools to adopt policies to prevent and address bullying. Automated speech flagging can support evidence triage within a reporting and review process. Determining whether bullying occurred requires information about the interaction, its participants, and the governing school policy.
+[5735] SecureLink examines whether a compact badge and a local workstation can capture speech, produce a transcript, and prioritize potentially harmful utterances. The badge performs speech activity detection and sends selected audio to the host over USB. Host-side inference keeps transcription and language processing off the wearable microcontroller.
+[6516] Transformer encoders provide contextual text representations that can be adapted to classification (Devlin et al., 2019). For Filipino and code-switched speech, the relevant input to the classifier is the ASR transcript. Errors in transcription can therefore change the language cues available to both the rules and the model.
+[7035] The project uses a fine-tuned Tagalog RoBERTa checkpoint when available, together with lexical and contextual rules. The model provides a text-classification signal. The rule and context engine interprets that signal alongside targeting, negation, time references, and evidence quality before assigning a review level.
+[7770] This study evaluates engineering feasibility and the behavior of a prototype review framework. It focuses on technical operation and documented test observations in a USB-connected configuration.
+
+Background of the Study
+[8245] EDCOM II (2024) identified school bullying as a concern in Philippine public education. Verbal incidents can include insults, coercion, and threats. A short utterance may contain a valid warning sign, but interpretation can depend on repetition, social relationships, and the circumstances in which the words were spoken.
+[9788] Republic Act No. 10627 provides the Philippine policy context for school prevention, reporting, and response. The badge is designed to support the identification of potential language cues for review by responsible personnel within existing school procedures.
+[10715] The engineering problem is to retain enough context for a responsible reviewer while limiting collection of unrelated conversations. Speech-triggered segmentation reduces the amount transmitted relative to always-on transmission, although nearby speakers can still be captured.
+[11151] The wearable form factor places the microphone close to the participant, while the tethered configuration restricts movement. The study therefore focuses on reproducible prototype operation and evidence review under controlled conditions.
+
+Statement of the Problem
+[11913] A short audio segment may contain indications of verbal harassment, coercion, or a threat. Transcription errors, overlapping speech, quoted remarks, and informal banter can make automated interpretation unreliable.
+[12309] The study investigates a USB-connected prototype that captures speech segments, transcribes them on a local host, and assigns a preliminary review level. It addresses the following questions.
+[12649] How can the XIAO ESP32S3 Sense badge, USB audio transport, host-side speech and language processing, and desktop dashboard be integrated?
+[12836] How can the prototype’s functionality, performance, and reliability be evaluated using controlled technical observations?
+[12983] How does the researcher-developed Bullying Severity Score distinguish between conversational speech, ambiguous or reported speech, and higher-risk language?
+[13091] (Remove obsolete draft text.)
+
+Objectives of the Study
+[13257] The general objective is to design and evaluate SecureLink as a wearable-assisted prototype for flagging potentially harmful verbal interactions for human review.
+[13572] Develop and integrate the wearable badge, USB audio transport, speech recognition, language processing, and Flutter dashboard.
+[13781] Evaluate prototype functionality, performance, and reliability using documented technical trials and reproducible measurement procedures.
+[14000] Evaluate the researcher-developed Bullying Severity Score by examining its rule and classifier behavior, review levels, and documented errors.
+
+Significance of the Study
+[14184] This design project investigates a workstation-assisted method of capturing and prioritizing potentially harmful speech for review. Its contribution is an integrated engineering prototype and a record of its operational limitations.
+[14987] Students. The project examines a possible supplementary reporting aid for verbal incidents, subject to participant protections and school review.
+[15149] Parents and guardians. The project identifies privacy and consent requirements relevant to the use of audio-based reporting tools around children.
+[15398] School administrators and guidance personnel. The prototype illustrates how a flagged transcript and associated evidence could support triage and contextual human review.
+[15601] Policy makers. The project identifies technical and privacy questions that school policy would need to address before field use.
+[15780] Developers and researchers. The project documents the speech-to-review pipeline and the evaluation needed to measure its reliability.
+
+Scope of the Study
+[15972] The study covers a XIAO ESP32S3 Sense badge, its integrated microphone, a tethered USB path, a local Python FastAPI host, and a Flutter desktop dashboard. The physical enclosure and 3.7 V Li-Po battery are part of the prototype hardware.
+[16345] The study covers hardware, acquisition, host processing, and review output.
+[16391] Hardware development. The study covers the wearable enclosure, microcontroller, microphone, battery, and USB connection.
+[16617] Speech acquisition and processing. The firmware selects speech segments. Host software preprocesses and transcribes the audio, then applies rules, optional model inference, and contextual scoring.
+[16853] Review output. The dashboard displays available transcripts, incident levels, and associated retained evidence. The USB evaluation scope excludes optional network and mobile paths in the repository.
+
+Limitations of the Study
+[17154] Language coverage. Recognition and classification are sensitive to Tagalog, English, and Taglish variation, unfamiliar slang, sarcasm, and indirect phrasing. One utterance cannot establish speaker identity or an interpersonal pattern.
+[17462] Acoustic conditions. Distance, overlapping voices, ambient noise, and speech segmentation can affect speech capture and transcription.
+[17648] Prototype bounds. The USB tether limits mobility, and the available demonstrations do not establish extended battery life or field deployment reliability.
+[17871] Privacy. While monitoring is active, the firmware samples the microphone and maintains a short rolling buffer. Speech-triggered clips may still include bystanders. Host retention and access require an approved protocol, as discussed under Ethical Consideration.
+
+Literature Review
+[18218] Verbal bullying includes patterns of harmful interpersonal speech. UNESCO (2019) documents the reach of school bullying and its relationship with student well-being. An isolated transcript can show words associated with an insult or threat, while repetition and surrounding circumstances require additional evidence.
+[18943] From a design perspective, a school safety tool should allow an authorized human reviewer to distinguish a potential warning sign from a confirmed incident. Playful insults, quoted threats, reports of past events, and coercive language require different interpretations.
+[19545] EDCOM II (2024) highlights the significance of bullying in Philippine public schools. A locally relevant evaluation therefore needs Tagalog and Taglish examples alongside English examples and should document acoustic conditions and variation across speakers.
+[20343] Technology can support reporting and triage by surfacing candidate evidence for review. Its research value depends on measuring missed harmful instances and inappropriate flags as well as correct classifications.
+[21070] Natural Language Processing and Transfer Learning
+[21118] Devlin et al. (2019) demonstrated the use of pretrained bidirectional Transformer representations for downstream language tasks. Transfer learning adapts a pretrained model to a task with labeled examples. Its validity depends on how well the evaluation data represent intended use and how effectively evaluation examples are kept separate from training data.
+[21697] Cruz and Cheng (2022) developed Filipino language resources and pretrained RoBERTa models. SecureLink’s training script starts from their Tagalog RoBERTa model and adapts it for four classifier labels. Rules and context subsequently determine the review intent and severity.
+[22478] Speech Processing and Wearable Monitoring
+[22530] A wearable microphone places an input device close to the person wearing it. The XIAO ESP32S3 Sense supports PDM microphone acquisition (Seeed Studio, n.d.). Speech activity detection aims to identify frames likely to contain speech and is independent of the interpretation of the resulting words.
+[23190] Whisper provides multilingual ASR (Radford et al., 2023). SecureLink uses the Faster-Whisper implementation (SYSTRAN, n.d.). Acoustic preprocessing and optional noise suppression affect the input to ASR and should be assessed using matched recordings. Recording and retaining identifiable speech also require attention to transparency, purpose, proportionality, and security under Republic Act No. 10173.
+[23899] The research gap addressed by this prototype is the integration and evaluation of a speech-to-review pipeline for school-relevant verbal interactions in a Philippine language context. The study distinguishes acoustic capture, transcription, text interpretation, and human review so that errors at each stage can be measured separately.
+
+Theoretical Framework
+[24684] Bandura’s (1977) Social Learning Theory provides a behavioral rationale for examining peer interactions and the role of social responses. The prototype evaluation tests engineering behavior. It does not measure changes in student behavior or test the theory itself.
+[25737] The computational foundation is contextual language representation from pretrained Transformers (Devlin et al., 2019; Cruz & Cheng, 2022). The trained classifier estimates a text class from a transcript. Deterministic rules and contextual features support review prioritization. Figure 1 provides a conceptual overview.
+
+Conceptual Framework
+[26250] Figure 2. Original Conceptual Design
+[26312] The evaluated flow uses the badge’s PDM microphone, a rolling PCM buffer and firmware VAD, authenticated USB serial, and a local FastAPI host. Host processing applies digital filtering and level normalization, followed by Faster-Whisper ASR and transcript quality checks. The accepted or review-eligible transcript enters rule and model fusion, contextual scoring, and the Flutter review dashboard. Figure 2 is retained as an original design reference. The evaluated data path is summarized below.
+PDM microphone → firmware VAD and PCM buffer → authenticated USB → host DSP and ASR → rules and optional Tagalog RoBERTa → contextual score → Flutter dashboard.
+
+Methodology
+[26893] This section documents prototype implementation and controlled technical evaluation. Repository artifacts establish the implemented data path. The draft trial tables provide a record of demonstration cases, while the text benchmark provides a separate assessment of the contextual scorer.
+
+Research Design
+[27387] The study uses an applied engineering design with controlled prototype evaluation. The development phase covers hardware assembly, firmware programming, host processing, and dashboard integration. The evaluation phase examines operation under scripted inputs and separates observations from measurements that require additional runs.
+[28045] Each test should identify the hardware and software revision, transport, ASR settings, acoustic condition, reference transcript, intended review label, system transcript, output level, and timing boundaries. The current evaluation scope follows the collaborator decision to omit surveys, feedback forms, and interviews.
+[28772] 1. Hardware integration. The assembly integrates the XIAO ESP32S3 Sense, its expansion-board microphone, a rechargeable Li-Po battery, and a compact enclosure. Figure 3 shows the hardware design.
+[28939] Processing unit. The microcontroller handles acquisition, speech gating, buffering, and USB transmission. ASR, classifier inference, contextual scoring, and dashboard presentation run on the host.
+[29238] Audio input. Firmware configures I2S PDM receive mode at 16 kHz, 16 bits, mono. PCM is processed in 20 ms frames of 320 samples.
+[29405] Storage. Normal USB acquisition uses a rolling RAM buffer and a host stream. The source also contains a conditional LittleFS flash fallback and a Wi-Fi upload path. The USB evaluation does not establish that these fallback paths operated in the reported trials. The evaluated path uses no microSD recording.
+[29639] Power. The hardware description identifies a 3.7 V 502030 Li-Po cell. The firmware includes an ADC voltage telemetry path. Voltage readings and estimated charge do not establish battery duration. The cell capacity, installed sensing circuit, and USB charging or power state during tests require physical confirmation.
+[30000] 2. Software implementation. Firmware acquisition and host inference form two distinct processing stages. Figures 4 and 5 are retained as design illustrations. The USB workflow below governs the technical description.
+[30124] Firmware. SpeexDSP VAD uses onset and continuation settings of 75 and 55, respectively, with Speex denoising disabled. The USB path can include up to about one second of pre-roll. Speech activity initiates streaming, and the buffer can include nearby speech and a segment tail.
+[30322] USB and host preprocessing. The badge and host use USB serial configured at 115200 baud. The USB manager checks complete framed PCM streams and passes them to the FastAPI processing pipeline. The default host path removes DC, high-pass filters the waveform, and normalizes RMS with limiting. Microsoft NSNet2 is optional and disabled by default. Its use in a trial requires run-specific configuration evidence. NSNet2 contributes noise suppression when enabled and its runtime and model are available (Microsoft, n.d.).
+[30638] Transcription and review. Faster-Whisper defaults to large-v3 with int8_float16 on CUDA or medium with int8 on CPU, subject to runtime overrides. The host uses signal and transcript quality gates, then runs contextual assessment. A locally loaded Tagalog RoBERTa checkpoint, called TagalogBERT in project code, augments rules when available. The dashboard receives incident events through the local FastAPI WebSocket. The host stores eligible WAV and JPEG files locally. The SQLite incident store links evidence paths and persists incident and review metadata. Uncertain review audio follows a separate authorization path.
+[31036] Figure 4. Original Badge Flowchart
+[31085] Figure 5. Original Data-Flow Diagram
+[31145] 3. Language and environmental scope
+[31191] The prototype processes Tagalog, English, and code-switched input. The demonstration set does not establish equivalent performance across these varieties.
+[31279] Record language and code-switching as trial attributes. Use independent reference transcripts and record ambient noise, microphone distance, and speech overlap.
+[31378] When documenting a result, distinguish firmware VAD, acoustic processing, ASR, and text scoring. Each stage can affect the final review output.
+[31483] Firmware and host quality gates may reject or defer weak evidence. No location sensor or measured noise threshold is used as a direct severity modifier in the documented scoring logic.
+
+Methodological Framework
+[31721] Figure 6 outlines the development sequence. Implementation proceeded from hardware and firmware integration through host processing, language modeling, severity scoring, dashboard integration, and controlled evaluation.
+[32000] The training script fine-tunes jcblaise/roberta-tagalog-base for four classifier labels and supports a train-validation split and class weighting. The deployed backend loads a local checkpoint. Evaluation should document the actual checkpoint and settings, data provenance, split policy, and overlap checks.
+[32840] Evaluation comprises scripted prototype demonstrations and a separate text-only scoring benchmark. Table 1 describes the corresponding observation units.
+[32943] Controlled prototype testing
+[33045] Present scripted neutral and potentially harmful utterances at recorded distances and ambient conditions. Use a synchronized trial log to match the reference, recognized text, decision, transport status, and dashboard event.
+[33240] Use a trial record or screen capture to document each observation. Retain only authorized, de-identified evidence.
+[33297] Speech recognition. Compare an independently verified reference with the ASR hypothesis using word error rate.
+[33375] Classification. Compare the system output with an independently assigned label. Report missed cases, false flags, and the number of eligible observations.
+[33467] Latency. Record separate timestamps for audio capture, final transcript, scoring, and dashboard presentation.
+[33534] Power and reliability. Record complete USB streams, dropped or interrupted streams, recovery behavior, and battery-only operating duration under a stated workload.
+[33593] Text-only scoring benchmark
+[33676] Use the repository’s labeled text scenarios to examine intent classification and severity assignment independently of speech recognition.
+[33768] Compare rules-only and model-assisted configurations and retain error slices for missed serious threats and inappropriate flags.
+[33883] The text benchmark informs scoring behavior under its provisional reference labels. It does not measure hardware performance.
+
+Subjects of the Study
+[34058] Subjects of the Study refers here to units of technical observation. Tables 5–7 contain four preliminary and six live demonstration cases across two labeled live trial groups. The labels identify groups in the manuscript. They do not establish participant demographics, enrollment, or a representative sample.
+[34755] The text benchmark uses labeled utterances as a separate observation unit. [DATA REQUIRED: Confirm the live trial setting, participant count and role, consent or assent records, and the approved collection protocol.]
+[35250] Table 1. Evaluation Units and Evidence
+
+Study Site
+[37469] The institutional setting is Colegio de Muntinlupa. The available trial descriptions do not establish that the prototype was deployed in participating schools or used for naturalistic monitoring.
+[38136] A reproducible site description should include the room or test area, microphone placement, speaker distance, background conditions, and configuration of the local host and USB connection.
+[38758] [DATA REQUIRED: Confirm the actual test location, dates, acoustic conditions, and any written site authorization.]
+
+Data Measures
+[39054] Measurements are defined per eligible trial. A speech-capture attempt is eligible when the reference event and intended transport are logged. Capture reliability is the proportion of attempts that produce a complete, usable segment. USB reliability is the proportion of attempted streams received complete, with interrupted and recovered streams recorded separately.
+[39689] ASR word error rate uses the human reference and system transcript. Classification metrics use a predeclared positive outcome, such as a harmful-speech review flag, and independently assigned reference labels. Record ASR rejections separately and specify how they enter any end-to-end analysis.
+[40387] Latency uses timestamps from a documented clock or synchronized recording. Battery operating duration is elapsed time from an identified initial charge to the predefined end of useful operation under a documented workload and power arrangement. ADC voltage telemetry is supplementary evidence.
+
+Data Collection
+[41155] Data collection should preserve the chain from scripted input to final review output. For each authorized trial, record a neutral trial identifier, reference utterance and label, firmware and model versions, transport, environment, and dashboard outcome.
+[41797] A timestamped capture should align the beginning or end of the audio segment with transcription completion, score assignment, and dashboard display. The same event identifier should be used throughout.
+[42582] Where USB powers or charges the badge, runtime measured in that configuration does not describe battery-only operation. Establish an explicit battery-only workload and cutoff before testing.
+[43182] The current record consists of the preliminary and live tables, prototype and dashboard illustrations, and a separate repository text benchmark. Missing ground truth and instrument logs are identified under Results and Discussion.
+[44188] Table 2. Implemented Incident-Level Thresholds
+
+Ethical Consideration
+[44526] The system processes speech from a wearable microphone, which can capture participants and bystanders. Republic Act No. 10173 and the National Privacy Commission’s implementing rules require attention to transparency, legitimate purpose, proportionality, lawful processing, retention, and reasonable safeguards. Institutional review should establish the lawful basis and approved collection protocol before further participant recording. Where applicable, the protocol should document informed consent, parent or guardian permission and participant assent, withdrawal, bystander protection, limits on access, and secure deletion. The team should obtain institutional guidance on recording private communications under Republic Act No. 4200. Research copies and screenshots should use de-identified trial IDs and contain no identifying audio, images, or transcripts without authorization. The prototype’s default cleanup is configurable and currently targets files older than 30 days. The cleanup job applies to media files. Its behavior does not by itself establish a policy for retention or deletion of SQLite incident metadata. The backend serves ordinary retained recordings through a static route and handles uncertain review clips separately. Access controls, encryption, retention, and deletion must be assessed against the actual deployment before use with participants. DANGER can request a still image in supported configurations, which would require separate justification and safeguards. Prototype output should be reviewed by authorized personnel and should not be the sole basis for discipline or intervention. [DATA REQUIRED: Approved ethics and privacy documentation, written retention policy, and evidence of deployed access controls.]
+
+Data Analysis
+[45877] The analysis uses descriptive engineering measures. Compute metrics only when the relevant reference and output are available. Report the number of eligible cases, the denominator for every rate, and any exclusions.
+[46103] For binary review evaluation, define the positive outcome before testing. TP and TN are correct positive and negative outputs. FP is a positive output for a negative reference. FN is a negative output for a positive reference.
+[46325] Accuracy = (TP + TN) / (TP + TN + FP + FN). Precision = TP / (TP + FP). Recall = TP / (TP + FN).
+[46502] F1 = 2 × precision × recall / (precision + recall). False positive rate = FP / (FP + TN). False negative rate = FN / (TP + FN). Report a metric as undefined when its denominator is zero.
+[46765] Word error rate = (substitutions + deletions + insertions) / reference word count. Specify tokenization and normalization for English, Tagalog, and Taglish. An accepted ASR status indicates an internal quality-gate outcome.
+[46905] Latency and repeatability
+[46931] For each trial, calculate capture-to-transcript, transcript-to-score, score-to-display, and total latency from predefined endpoints. Report the number of timed trials and summarize the observed distribution.
+[47097] USB completion rate = complete received streams / attempted streams. Report connection and recovery outcomes separately. Use measured battery-only hours to report runtime.
+[47360] The ten listed audio cases are descriptive demonstrations. The repository text benchmark uses multiclass intent and severity metrics and specifically defined error slices. These outcomes require separate denominators.
+[47815] (Remove obsolete draft text.)
+[47851] (Remove obsolete draft text.)
+[47883] (Remove obsolete draft text.)
+[47949] (Remove obsolete draft text.)
+[47993] (Remove obsolete draft text.)
+[48031] (Remove obsolete draft text.)
+[48181] Table 3. Technical Measures and Required Evidence
+
+Cost Analysis
+[48646] The initial bill of materials reports direct badge component costs in Philippine pesos. The amounts are draft entries and should be supported by purchase records if presented as final expenses.
+[49113] Processing unit. The Seeed Studio XIAO ESP32S3 Sense provides on-badge microphone acquisition, speech gating, and USB transport.
+[49267] Audio input. The integrated digital microphone avoids the need for a separate microphone module.
+[49491] Power. The draft bill lists a 502030 Li-Po pouch cell. Verify its rating against the installed hardware and purchase record.
+[49625] Table 4. Initial Prototype Materials Cost
+[49884] The initial total excludes any unitemized enclosure, cable, host equipment, tooling, and development labor.
+[49958] Software work includes embedded firmware, local transcription, classifier fine-tuning, scoring, and dashboard integration.
+[50142] [DATA REQUIRED: Final component receipts and any additional expenses to be reported.]
+[50400] Testing costs, if reported, should be supported by the actual test setup and purchase records.
+[50574] The figures provide a prototype parts subtotal. A production cost estimate would require a verified bill of materials and explicit assumptions.
+
+Results and Discussion
+[50810] Objective 1. Integration of the badge and desktop system
+[51033] The prototype combines a badge microphone, firmware voice activity detection and buffering, USB transport, and a local workstation. The workstation transcribes speech, assigns a contextual review level, and presents eligible events in Flutter. Figures 8–10 document the prototype setup and interface examples.
+[51648] Figure 9. Detection Workflow Example
+[51706] Figure 10. Dashboard Classification Example
+[51766] Tables 5–7 preserve the ten demonstration entries as originally reported. The recorded score and level are historical observations whose software revision and run artifacts still need to be matched. The current scoring thresholds are given separately in Table 2.
+[52220] Table 5. Reported Preliminary Controlled Demonstrations
+[52924] Observations from the preliminary demonstrations
+[52970] The preliminary table records one NORMAL, one WARNING, one THREAT, and one DANGER output. The inputs were chosen to illustrate different review categories.
+[53516] An Accepted ASR entry indicates that the recognized text passed the internal quality gate. Word-level accuracy requires the actual recognized text and a separately verified reference.
+[54036] High-severity example
+[54085] DR-02 was reported as DANGER. The input combines a demand and an explicit threat. The recorded output and its score need to be linked to the corresponding run artifact.
+[54490] (Remove obsolete draft text.)
+[54975] Targeted insult example
+[55010] DR-03 was reported as THREAT. This example is consistent with an insult directed at another person. The exact model output and contextual adjustments for that run remain undocumented.
+[55363] (Remove obsolete draft text.)
+[55935] (Remove obsolete draft text.)
+[56293] Ambiguous language example
+[56354] DR-04 was reported as WARNING. Frustration and ordinary disagreement can resemble mild hostility in a short transcript. The output illustrates why independent reference labeling is necessary.
+[56966] (Remove obsolete draft text.)
+[57531] Table 6. Reported Live Demonstrations, Group 1
+[58230] Group 1 observations
+[58262] Table 6 reports THREAT for all three entries. The group illustrates flagging of explicit profanity and targeted insults, with no negative case in this subset.
+[59313] (Remove obsolete draft text.)
+[59359] (Remove obsolete draft text.)
+[60312] (Remove obsolete draft text.)
+[60369] (Remove obsolete draft text.)
+[61276] (Remove obsolete draft text.)
+[61291] Table 7. Reported Live Demonstrations, Group 2
+[61924] Table 7 reports one THREAT, one WARNING, and one NORMAL output. The cases illustrate differing treatment of a targeted insult, an indirect expression of ill will, and emotional discontent.
+[62927] (Remove obsolete draft text.)
+[64269] Across the ten cases, reported outputs comprise two NORMAL, two WARNING, five THREAT, and one DANGER. These counts describe system outputs. Independent reference labels and paired logs are required to establish counts of correct and incorrect decisions.
+[65601] The current source implements dashboard publication and incident evidence handling. The figures are illustrative and do not establish the exact configuration or outputs of all ten trials. The first December 2, 2026 simulation recording shows the overview changing state, an incident appearing in the evidence view, and the ordinary-speech preview. This confirms visible interface behavior in that recording. No common trial IDs connect those interface observations to all ten table entries.
+[65996] [DATA REQUIRED: Match each trial ID to a timestamped, authorized screen capture or exported event and the actual software revision.]
+[66039] (Remove obsolete draft text.)
+[66153] Objective 2. Prototype functionality, performance, and reliability
+[66414] The demonstrations provide preliminary workflow observations. An end-to-end estimate requires timestamped and independently labeled runs with the firmware build, host configuration, USB transport, and acoustic settings recorded. The demonstration cases provide no defensible aggregate estimate of capture reliability, error rates, or operating duration.
+[67374] [DATA REQUIRED: Paired reference and ASR transcripts, independent review labels, complete and interrupted USB counts, and synchronized capture, transcript, scoring, and display timestamps.]
+[67408] [DATA REQUIRED: Repeated battery-only runtime trials, the installed cell rating, the operating workload, voltage or cutoff criterion, and any external power or charging state.]
+[67502] Objective 3. Evaluation of the researcher-developed Bullying Severity Score
+[67673] The 0–10 score is a prototype review-prioritization measure. Its engineering evaluation concerns how the engine converts transcript evidence into review categories and where it misses or over-flags language. The project record does not establish clinical validation or professional endorsement.
+[68752] Table 8. Interpretation of Review Levels
+[69563] The repository’s November 26, 2026 held-out comparison (SecureLink Development Team, 2026) reports 60 text cases, with 20 each in English, Tagalog, and Taglish. For the model-assisted configuration, reported intent accuracy was 35/60 (58.3%) and severity-level accuracy was 42/60 (70.0%). Rules-only results were 29/60 (48.3%) and 37/60 (61.7%), respectively. The model-assisted run missed 1/24 cases in the report’s serious-threat slice, compared with 19/24 for rules alone. It also flagged 3/12 friendly-teasing cases, compared with 0/12 for rules alone. All reference cases had provisional tags. The benchmark used text input, excluded acquisition and transcription, and included few or no examples of some intents. Its reported mean model-assisted scoring time was 41.021 ms for that run. These historical figures apply to the repository report, not the ten audio demonstrations or a reproduced run on the current checkout.
+[70808] Table 9. Selected Base Scores in the Current Context Engine
+[71382] Scoring procedure
+[71440] Intent inference. Deterministic rules detect phrases and contextual patterns. The optional classifier produces label probabilities, which the engine fuses with rule evidence. The resolved intent and context select the base score.
+[71548] Context. Negated, hypothetical, historical, quoted, and reported speech can yield distinct intents or lower review priority. Direct targeting can change the harassment base score. The code does not add a universal targeting bonus or apply universal negation and past-tense multipliers.
+[71725] Recurrence. The engine keeps up to a ten-minute history per device. It groups continuation chunks into episodes. Eligible repeated harassment can raise the score to at least 6.5 or 7.2, repeated extortion to 7.5, and repeated indirect intimidation to 7.6.
+[71877] Time and location. Eligible cases can receive +0.5 for immediate timing or +0.3 for a specific future time, and +0.3 for location language. Location is extracted from words in the transcript.
+[72000] Bounds. Nonphysical, humor-masked, or semantic-only cases are capped at 7.8. Uncertain evidence otherwise reaching DANGER is lowered to 6.5 for review. Reported, quoted, past, and negated threats cannot enter DANGER. Ambiguous context is constrained to WARNING.
+[72146] The final score is bounded to 0–10 and rounded to one decimal place.
+[72220] Table 2 maps the rounded score to NORMAL, WARNING, THREAT, or DANGER. Backend evidence gates also affect which events are displayed or retained.
+[72319] Interpretation limits
+[72384] A higher category indicates a stronger signal for review under the implemented rules. It does not identify a speaker, verify facts, or prove repeated bullying.
+[72496] The text benchmark provides initial evidence on language interpretation. The audio demonstrations provide illustrative workflow outputs.
+[72631] [DATA REQUIRED: Independent, documented review labels for a larger held-out audio set and a benchmark rerun for the exact deployment build.]
+[72778] (Remove obsolete draft text.)
+[72957] (Remove obsolete draft text.)
+[73050] (Remove obsolete draft text.)
+[73114] (Remove obsolete draft text.)
+[73305] (Remove obsolete draft text.)
+
+Conclusion
+[73372] SecureLink integrates wearable speech acquisition, USB serial transport, desktop ASR, and contextual scoring in a prototype for reviewing potentially harmful verbal interactions. The ten reported demonstrations illustrate the workflow. The separate text benchmark indicates that the classifier can improve some rule-only outcomes while increasing false flags on some friendly teasing cases.
+[74212] The available evidence supports prototype integration and preliminary analysis of the scoring framework. Further labeled and instrumented runs are needed to estimate live classification errors, transcription accuracy, latency, USB reliability, and battery runtime. Human review remains necessary before attributing an incident or considering intervention.
+
+Findings
+[74969] The repository implements 16 kHz mono PDM acquisition, firmware speech gating, and a USB-priority stream. Host software performs audio preprocessing, transcription, contextual scoring, and event display.
+[75685] The ten documented audio demonstrations populate the four review levels. They do not provide paired ASR references, independent ground truth, or complete per-run measurements.
+[76485] In the repository’s text-only comparison, the model-assisted configuration reported higher intent and severity accuracy than the rules-only configuration. It also yielded false flags on three of twelve friendly-teasing cases. These results describe the recorded benchmark and its provisional labels.
+[77306] [DATA REQUIRED: Verified live classification and ASR outcomes, latency by stage, complete USB reliability logs, and battery-only runtime.]
+[78098] (Remove obsolete draft text.)
+[78142] (Remove obsolete draft text.)
+[78187] (Remove obsolete draft text.)
+[78217] (Remove obsolete draft text.)
+[78247] (Remove obsolete draft text.)
+[78300] (Remove obsolete draft text.)
+[78999] (Remove obsolete draft text.)
+[79038] (Remove obsolete draft text.)
+[79078] The Bullying Severity Score is a preliminary review aid. Different types of contextual evidence can change the score or require review. School personnel must interpret flagged material within institutional policy, participant protections, and the surrounding factual context.
+
+Gantt Chart
+[79827] Figure 7. Project Gantt Chart
+
+References
+[79891] Bandura, A. (1977). Social learning theory. Prentice Hall. https://www.ncbi.nlm.nih.gov/nlmcatalog/101562611
+[80128] Cruz, J. C. B., & Cheng, C. (2022). Improving large-scale language models and resources for Filipino. Proceedings of LREC 2022, 6548–6555. https://aclanthology.org/2022.lrec-1.703/
+[80319] Devlin, J., Chang, M.-W., Lee, K., & Toutanova, K. (2019). BERT: Pre-training of deep bidirectional transformers for language understanding. Proceedings of NAACL-HLT 2019 (Vol. 1), 4171–4186. https://aclanthology.org/N19-1423/
+[80557] EDCOM II. (2024). High incidence of bullying in PH public schools alarming. https://edcom2.gov.ph/high-incidence-of-bullying-in-ph-public-schools-alarming-edcom-2/
+[80734] Microsoft. (n.d.). Deep Noise Suppression Challenge repository and baseline resources. https://github.com/microsoft/DNS-Challenge
+[80892] National Privacy Commission. (n.d.). Implementing rules and regulations of the Data Privacy Act of 2012. https://privacy.gov.ph/implementing-rules%20regulations-data-privacy-act-2012/
+[81035] Radford, A., Kim, J. W., Xu, T., Brockman, G., McLeavey, C., & Sutskever, I. (2023). Robust speech recognition via large-scale weak supervision. Proceedings of Machine Learning Research, 202, 28492–28518. https://proceedings.mlr.press/v202/radford23a.html
+[81148] Republic of the Philippines. (1965). Republic Act No. 4200. https://lawphil.net/statutes/repacts/ra1965/ra_4200_1965.html
+[81314] Republic of the Philippines. (2012). Republic Act No. 10173, Data Privacy Act of 2012. https://privacy.gov.ph/data-privacy-act/
+[81472] Republic of the Philippines. (2013). Republic Act No. 10627, Anti-Bullying Act of 2013. https://lawphil.net/statutes/repacts/ra2013/ra_10627_2013.html
+[81741] SecureLink Development Team. (2026). SecureLink V3 vs. V4 held-out benchmark comparison [Internal repository report, November 26]. eval/reports/v3_vs_v4_held_out_comparison.md
+[82035] Seeed Studio. (n.d.). Microphone usage for Sense version. https://wiki.seeedstudio.com/xiao_esp32s3_sense_mic/
+[82334] SYSTRAN. (n.d.). Faster Whisper transcription with CTranslate2. https://github.com/SYSTRAN/faster-whisper
+[82709] UNESCO. (2019). Behind the numbers: Ending school violence and bullying. https://unesdoc.unesco.org/ark:/48223/pf0000366483
+[82845] (Remove obsolete draft text.)
+
+TABLE CELL REVISIONS
+Original trial IDs, utterances, scores, and levels are preserved as historical manuscript observations pending verification.
+
+Original native table 1
+Row 1, column 1: OBSERVATION UNIT
+Row 1, column 2: INPUT OR SOURCE
+Row 1, column 3: RECORDED OUTPUT
+Row 1, column 4: LIMITATION
+Row 2, column 1: Preliminary and live demonstrations
+Row 2, column 2: Ten scripted or live utterances across three tables
+Row 2, column 3: Reported ASR status, score, and level
+Row 2, column 4: Paired transcripts, labels, and logs require confirmation.
+Row 3, column 1: Held-out text benchmark
+Row 3, column 2: 60 provisionally labeled text cases
+Row 3, column 3: Intent, severity, error slices, scorer time
+Row 3, column 4: Acquisition, ASR, transport, and display are outside this benchmark.
+
+Original native table 2
+Row 3, column 3: Ambiguity or lower-priority review
+Row 4, column 3: Elevated risk signal
+Row 5, column 3: Eligible physical-threat signal
+
+Original native table 3
+Row 1, column 1: MEASURE
+Row 1, column 2: UNIT
+Row 1, column 3: EVIDENCE REQUIRED
+Row 2, column 1: Speech capture and USB completion
+Row 2, column 2: Complete streams / attempts
+Row 2, column 3: Paired input and USB logs
+Row 3, column 1: Speech recognition
+Row 3, column 2: Word error rate
+Row 3, column 3: Reference and ASR transcripts
+Row 4, column 1: Review classification
+Row 4, column 2: Confusion counts and rates
+Row 4, column 3: Independent labels and system outputs
+Row 5, column 1: Processing latency
+Row 5, column 2: Milliseconds by stage
+Row 5, column 3: Synchronized timestamps
+Row 6, column 1: Battery runtime
+Row 6, column 2: Hours
+Row 6, column 3: Battery-only workload and cutoff record
+
+Original native table 5
+Row 1, column 1: TRIAL ID
+Row 1, column 2: REPORTED INPUT
+Row 1, column 3: LANGUAGE
+Row 1, column 4: REPORTED ASR STATUS
+Row 1, column 5: REPORTED SIGNAL
+Row 1, column 6: REPORTED SCORE
+Row 1, column 7: REPORTED LEVEL
+
+Original native table 6
+Row 1, column 1: TRIAL ID
+Row 1, column 2: REPORTED INPUT
+Row 1, column 3: LANGUAGE
+Row 1, column 4: REPORTED ASR STATUS
+Row 1, column 5: REPORTED SIGNAL
+Row 1, column 6: REPORTED SCORE
+Row 1, column 7: REPORTED LEVEL
+
+Original native table 7
+Row 1, column 1: TRIAL ID
+Row 1, column 2: REPORTED INPUT
+Row 1, column 3: LANGUAGE
+Row 1, column 4: REPORTED ASR STATUS
+Row 1, column 5: REPORTED SIGNAL
+Row 1, column 6: REPORTED SCORE
+Row 1, column 7: REPORTED LEVEL
+
+Original native table 8
+Row 1, column 1: LEVEL
+Row 1, column 2: SCORE
+Row 1, column 3: ENGINE INTERPRETATION
+Row 1, column 4: HUMAN RESPONSE
+Row 1, column 5: DEVICE ACTION
+Row 2, column 1: NORMAL
+Row 2, column 2: 0.0–1.9
+Row 2, column 3: Conversational or low-risk evidence
+Row 2, column 4: Context can be reviewed if needed.
+Row 2, column 5: Ordinary speech preview may be available.
+Row 3, column 1: WARNING
+Row 3, column 2: 2.0–3.9
+Row 3, column 3: Ambiguity or lower-priority review
+Row 3, column 4: Review context where appropriate.
+Row 3, column 5: No DANGER action.
+Row 4, column 1: THREAT
+Row 4, column 2: 4.0–7.9
+Row 4, column 3: Elevated risk signal
+Row 4, column 4: Review evidence and circumstances.
+Row 4, column 5: No DANGER action.
+Row 5, column 1: DANGER
+Row 5, column 2: 8.0–10.0
+Row 5, column 3: Physical-threat signal meeting eligibility gates
+Row 5, column 4: Prompt contextual review under school protocol.
+Row 5, column 5: A snapshot can be requested when supported.
+
+Original native table 9
+Row 1, column 1: RESOLVED INTENT
+Row 1, column 2: BASE SCORE
+Row 1, column 3: EXAMPLE CONDITIONS
+Row 2, column 1: Direct physical threat
+Row 2, column 2: 8.5 or 9.2
+Row 2, column 3: Physical or lethal threat. Humor-masked cases start at 7.0 or 7.4.
+Row 3, column 1: Harassment, coercion, extortion
+Row 3, column 2: 6.0, 5.5, 6.5
+Row 3, column 3: Direct harassment, coercion, and extortion respectively. Exceptions apply.
+Row 4, column 1: Ambiguous, historical, reported
+Row 4, column 2: 3.0–5.0
+Row 4, column 3: Ambiguous 3.0 or 3.5, historical 3.5, reported 3.5 or 5.0.
+Row 5, column 1: Ordinary, negated, hypothetical
+Row 5, column 2: 1.0, 1.2, 1.8
+Row 5, column 3: Base values for the three intents respectively.

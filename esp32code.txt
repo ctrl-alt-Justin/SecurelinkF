@@ -13,6 +13,10 @@
 #include <WiFiClientSecure.h>
 #include <esp_mac.h>
 #include "esp_camera.h"
+#include <BLEDevice.h>
+#include <BLEServer.h>
+#include <BLEUtils.h>
+#include <BLE2902.h>
 
 // --- USB CDC SERIAL PROTOCOL (USB-ONLY SIMPLIFIED WORKFLOW) ---
 static volatile bool usbConnected = false;
@@ -26,12 +30,33 @@ static unsigned long lastUsbPongMs = 0;
 static bool usbStreamActive = false;
 static bool usbStreamInterrupted = false;
 
-// --- DUMMY BLE GLOBALS FOR BACKWARD COMPATIBILITY IN USB MODE ---
+// --- BLE WI-FI PROVISIONING STATE & GLOBALS (Arduino-ESP32 Built-in BLEDevice.h) ---
+static const char* BLE_PROV_SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
+static const char* BLE_PROV_CONFIG_CHAR_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+static const char* BLE_PROV_STATUS_CHAR_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a9";
+static constexpr unsigned long BLE_PROV_BOOT_WIFI_TIMEOUT_MS = 10000UL;
+static constexpr unsigned long BLE_PROV_WIFI_TIMEOUT_MS = 15000UL;
+static constexpr unsigned long BLE_PROV_SHUTDOWN_DELAY_MS = 500UL;
+static constexpr unsigned long BLE_PROV_READVERTISE_DELAY_MS = 200UL;
+
 static volatile bool bleClientConnected = false;
 static volatile bool oldBleClientConnected = false;
-class DummyBLEServer { public: void startAdvertising() {} };
-static DummyBLEServer dummyBleServer;
-static DummyBLEServer* pBleServer = &dummyBleServer;
+static volatile bool bleReAdvertiseRequested = false;
+static unsigned long bleReAdvertiseAtMs = 0;
+static BLEServer* pBleServer = nullptr;
+static BLECharacteristic* pProvConfigChar = nullptr;
+static BLECharacteristic* pProvStatusChar = nullptr;
+static bool bleProvisioningActive = false;
+static bool bleShutdownScheduled = false;
+static unsigned long bleShutdownAtMs = 0;
+static bool bleWifiAttemptActive = false;
+static unsigned long bleWifiAttemptStartedAt = 0;
+static bool bootWifiWatchActive = false;
+static unsigned long bootWifiWatchStartedAt = 0;
+static String bleLastStatus = "READY";
+static portMUX_TYPE bleProvMux = portMUX_INITIALIZER_UNLOCKED;
+static String pendingBleWritePayload = "";
+static volatile bool hasPendingBleWrite = false;
 
 struct BatteryTelemetry {
     int rawAdc;
@@ -55,10 +80,12 @@ SpeexPreprocessState* speex_st = nullptr;
 
 // --- DYNAMIC CONFIGURATION & PREFERENCES (NVS FLASH) ---
 Preferences prefs;
-String wifi_ssid = "SLTYMTBLLS";
-String wifi_pass = "9945SUmaxx!";
+String wifi_ssid = "";
+String wifi_pass = "";
 String wifi_ssid2 = "";
 String wifi_pass2 = "";
+static const char* FALLBACK_WIFI_SSID = "CDM Admin";
+static const char* FALLBACK_WIFI_PASS = "CDM@9!!!!!";
 String server_host = "";
 int server_port = 8080;
 const char* WS_PATH_PRIMARY = "/";
@@ -86,7 +113,7 @@ void initDeviceIdentity() {
     pin_device_id = String(idBuf);
     
     char nameBuf[32];
-    snprintf(nameBuf, sizeof(nameBuf), "SecureLink-%s", pin_device_id.c_str());
+    snprintf(nameBuf, sizeof(nameBuf), "SecureLink-%02X%02X", mac[4], mac[5]);
     ble_device_name = String(nameBuf);
 
     char macBuf[20];
@@ -116,12 +143,13 @@ unsigned long lastServerPongMs = 0;
 int wsSendFailStreak = 0;
 int wsWatchdogTrips = 0;
 const unsigned long WS_RECOVERY_WATCHDOG_MS = 20000;
-const unsigned long WS_PONG_TIMEOUT_MS = 15000;
+const unsigned long WS_PONG_TIMEOUT_MS = 30000;
 const int WS_MAX_SEND_FAILS = 3;
 bool wifiConnectInProgress = false;
 unsigned long wifiConnectStartedAt = 0;
 int wifiFailStreak = 0;
 bool usingBackupWifi = false;
+int wifiCandidateSlot = 0;
 bool forceConfigPortal = false;
 bool needImmediateHeartbeat = false;
 static volatile bool triggerWsConnect = false;
@@ -422,13 +450,16 @@ void connectWebSocket(const String& host, int port) {
     bool isSsl = ep.isTls;
     
     // Construct authenticated WebSocket query path (?device_id=PIN-XXXX&token=...)
+    // IMPORTANT: Do NOT append trailing "\r\n" because WebSocketsClient::sendHeader()
+    // automatically appends "\r\n" after extraHeaders; a trailing "\r\n" creates "\r\n\r\n"
+    // which ends the HTTP Upgrade header early and corrupts the first WebSocket frame.
     String wsPath = String(WS_PATH_PRIMARY) + "?device_id=" + pin_device_id;
     if (pin_device_token.length() > 0) {
         wsPath += "&token=" + pin_device_token;
-        String extraHdrs = "X-Device-Id: " + pin_device_id + "\r\nX-Device-Token: " + pin_device_token + "\r\n";
+        String extraHdrs = "X-Device-Id: " + pin_device_id + "\r\nX-Device-Token: " + pin_device_token;
         ws.setExtraHeaders(extraHdrs.c_str());
     } else {
-        String extraHdrs = "X-Device-Id: " + pin_device_id + "\r\n";
+        String extraHdrs = "X-Device-Id: " + pin_device_id;
         ws.setExtraHeaders(extraHdrs.c_str());
     }
 
@@ -445,24 +476,348 @@ void connectWebSocket(const String& host, int port) {
         ws.begin(cleanHost.c_str(), targetPort, wsPath.c_str());
     }
     ws.setReconnectInterval(2000);
-    ws.enableHeartbeat(10000, 3000, 2);
+    ws.enableHeartbeat(15000, 10000, 3);
     ws.onEvent(onWebSocketEvent);
     hasPendingWsConnect = true;
     wsConnectStartedAt = millis();
 }
 
-// --- BLE STUBS (TEMPORARILY DISABLED IN USB-ONLY WORKFLOW) ---
-struct BleProvisionRequest {
-    char ssid[65];
-    char password[129];
-    char pairing_code[33];
-    char server_url[256];
+// --- BLE WI-FI PROVISIONING ENGINE (LOW-MEMORY COEXISTENCE MODE) ---
+// Forward declarations for Wi-Fi / WebSocket globals declared below
+extern WiFiUDP udp;
+extern WebSocketsClient ws;
+extern bool websocketConnected;
+extern bool serverAuthenticated;
+extern bool wifiConnected;
+extern bool wifiConnectInProgress;
+extern bool usingBackupWifi;
+extern int wifiCandidateSlot;
+extern bool forceConfigPortal;
+extern bool hasActiveStream;
+extern String cachedServerIP;
+extern volatile bool triggerWsConnect;
+
+void notifyBleStatus(const String& status) {
+    bleLastStatus = status;
+    if (bleProvisioningActive && pProvStatusChar != nullptr) {
+        pProvStatusChar->setValue(status);
+        pProvStatusChar->notify();
+    }
+    Serial.printf("[BLE-PROV] Status -> %s\n", status.c_str());
+}
+
+void printBleWifiDiagnostics(const char* stage) {
+    wifi_mode_t wMode = WiFi.getMode();
+    int wStatus = (int)WiFi.status();
+    String ipStr = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : String("0.0.0.0");
+    size_t nameLen = ble_device_name.length();
+    size_t scanRespBytes = 3 + (nameLen > 0 ? (2 + nameLen) : 0);
+    Serial.printf(
+        "[DIAG:%s] BLE_Name='%s' (%uB) | ServiceUUID=%s | ConfigUUID=%s | StatusUUID=%s | ADV=21/31B(Flags+UUID128) | ScanResp=%u/31B(TxPwr+Name,setScanResponse=true) | bleActive=%s | WiFi(mode=%d,status=%d,ip=%s,rssi=%d,connecting=%s,forcePortal=%s,primary='%s',backup='%s',fallback='%s') | freeHeap=%lu\n",
+        stage,
+        ble_device_name.c_str(),
+        (unsigned int)nameLen,
+        BLE_PROV_SERVICE_UUID,
+        BLE_PROV_CONFIG_CHAR_UUID,
+        BLE_PROV_STATUS_CHAR_UUID,
+        (unsigned int)scanRespBytes,
+        bleProvisioningActive ? "YES" : "NO",
+        (int)wMode,
+        wStatus,
+        ipStr.c_str(),
+        (WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : 0,
+        wifiConnectInProgress ? "YES" : "NO",
+        forceConfigPortal ? "YES" : "NO",
+        wifi_ssid.length() > 0 ? wifi_ssid.c_str() : "(none)",
+        wifi_ssid2.length() > 0 ? wifi_ssid2.c_str() : "(none)",
+        FALLBACK_WIFI_SSID,
+        (unsigned long)ESP.getFreeHeap()
+    );
+}
+
+class BleProvServerCallbacks : public BLEServerCallbacks {
+    void onConnect(BLEServer* pServer) override {
+        bleClientConnected = true;
+        Serial.println("[BLE-PROV] Phone connected for Wi-Fi provisioning.");
+    }
+    void onDisconnect(BLEServer* pServer) override {
+        bleClientConnected = false;
+        if (bleProvisioningActive && !bleShutdownScheduled) {
+            bleReAdvertiseRequested = true;
+            bleReAdvertiseAtMs = millis() + BLE_PROV_READVERTISE_DELAY_MS;
+            Serial.printf("[BLE-PROV] Phone disconnected. Scheduling advertising restart in %lums...\n", BLE_PROV_READVERTISE_DELAY_MS);
+        } else {
+            Serial.println("[BLE-PROV] Phone disconnected.");
+        }
+    }
 };
+
+class BleProvConfigCallbacks : public BLECharacteristicCallbacks {
+    void onWrite(BLECharacteristic* pCharacteristic) override {
+        String rx = pCharacteristic->getValue();
+        rx.trim();
+        if (rx.length() == 0) return;
+        portENTER_CRITICAL(&bleProvMux);
+        pendingBleWritePayload = rx;
+        hasPendingBleWrite = true;
+        portEXIT_CRITICAL(&bleProvMux);
+    }
+};
+
+void startBleProvisioning() {
+    if (bleProvisioningActive) return;
+
+    Serial.printf("[BLE-PROV] Starting BLE GATT provisioning as '%s'...\n", ble_device_name.c_str());
+
+    // Pause any perpetual Wi-Fi STA scan/reconnect loop so BLE gets full 2.4GHz radio airtime.
+    wifiConnectInProgress = false;
+    bootWifiWatchActive = false;
+    triggerWsConnect = false;
+    wifiConnected = false;
+    ws.disconnect();
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect(true, false);
+    WiFi.mode(WIFI_OFF);
+    delay(80);
+
+    BLEDevice::init(ble_device_name.c_str());
+    BLEDevice::setMTU(512);
+    BLEDevice::setPower(ESP_PWR_LVL_P9);
+
+    pBleServer = BLEDevice::createServer();
+    pBleServer->setCallbacks(new BleProvServerCallbacks());
+
+    BLEService* pService = pBleServer->createService(BLE_PROV_SERVICE_UUID);
+    pProvConfigChar = pService->createCharacteristic(
+        BLE_PROV_CONFIG_CHAR_UUID,
+        BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR
+    );
+    pProvConfigChar->setCallbacks(new BleProvConfigCallbacks());
+
+    pProvStatusChar = pService->createCharacteristic(
+        BLE_PROV_STATUS_CHAR_UUID,
+        BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY
+    );
+    pProvStatusChar->addDescriptor(new BLE2902());
+    bleLastStatus = "READY";
+    pProvStatusChar->setValue(bleLastStatus);
+
+    pService->start();
+
+    BLEAdvertising* pAdvertising = BLEDevice::getAdvertising();
+    pAdvertising->stop();
+    pAdvertising->addServiceUUID(BLE_PROV_SERVICE_UUID);
+    pAdvertising->setScanResponse(true);
+    pAdvertising->setMinInterval(0x20);
+    pAdvertising->setMaxInterval(0x40);
+    bool advStarted = pAdvertising->start();
+
+    bleProvisioningActive = true;
+    bleShutdownScheduled = false;
+    bleReAdvertiseRequested = false;
+    provisioningInProgress = true;
+    oldBleClientConnected = false;
+    Serial.printf("[BLE-PROV] Advertising '%s' started=%s (Service: %s, ScanResponse=ON, TxPwr=P9, MTU=512).\n",
+        ble_device_name.c_str(), advStarted ? "OK" : "FAIL", BLE_PROV_SERVICE_UUID);
+    printBleWifiDiagnostics("BLE_ADVERTISING_STARTED");
+}
+
+void stopBleProvisioning() {
+    if (!bleProvisioningActive) return;
+
+    Serial.println("[BLE-PROV] Wi-Fi connected. Stopping and de-initializing BLE to free SRAM/2.4GHz radio...");
+    bleProvisioningActive = false;
+    bleShutdownScheduled = false;
+    bleReAdvertiseRequested = false;
+    bleClientConnected = false;
+    oldBleClientConnected = false;
+    provisioningInProgress = false;
+
+    if (pBleServer != nullptr) {
+        BLEAdvertising* pAdv = pBleServer->getAdvertising();
+        if (pAdv != nullptr) pAdv->stop();
+    }
+    delay(40);
+    BLEDevice::deinit(false);
+    pBleServer = nullptr;
+    pProvConfigChar = nullptr;
+    pProvStatusChar = nullptr;
+    delay(100);
+    Serial.printf("[BLE-PROV] BLE de-initialized cleanly (freeHeap=%lu).\n", (unsigned long)ESP.getFreeHeap());
+    if (WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0)) {
+        WiFi.setAutoReconnect(true);
+        WiFi.setSleep(false);
+        triggerWsConnect = true;
+    }
+}
+
+void setupBLE() {
+    // BLE provisioning now starts automatically on demand when Wi-Fi is unconfigured or fails within 15s.
+}
 
 void deferBleText(const String& txt) {}
 void flushDeferredBleTx() {}
 void sendBleText(const String& txt) {}
-bool isCompleteJsonObject(const String& str) { return false; }
+bool isCompleteJsonObject(const String& str) {
+    String t = str;
+    t.trim();
+    return t.startsWith("{") && t.endsWith("}");
+}
+bool sendBleChunk(const uint8_t* data, size_t len) { return false; }
+
+void processBleProvisioningLoop() {
+    if (bleReAdvertiseRequested && bleProvisioningActive && !bleShutdownScheduled && millis() >= bleReAdvertiseAtMs) {
+        bleReAdvertiseRequested = false;
+        BLEDevice::startAdvertising();
+        Serial.printf("[BLE-PROV] Advertising restarted as '%s' (Service: %s).\n",
+            ble_device_name.c_str(), BLE_PROV_SERVICE_UUID);
+    }
+
+    if (bleShutdownScheduled && millis() >= bleShutdownAtMs) {
+        stopBleProvisioning();
+        return;
+    }
+
+    if (hasPendingBleWrite) {
+        String payload;
+        portENTER_CRITICAL(&bleProvMux);
+        payload = pendingBleWritePayload;
+        pendingBleWritePayload = "";
+        hasPendingBleWrite = false;
+        portEXIT_CRITICAL(&bleProvMux);
+
+        Serial.printf("[BLE-PROV] Received JSON config (%u bytes).\n", (unsigned int)payload.length());
+        String cmd = extractJsonField(payload, "cmd");
+        cmd.trim();
+
+        if (cmd == "reset_wifi") {
+            Serial.println("[BLE-PROV] Executing Wi-Fi reset (cmd=reset_wifi)...");
+            prefs.remove("ssid");
+            prefs.remove("pass");
+            prefs.remove("ssid2");
+            prefs.remove("pass2");
+            prefs.putBool("force_portal", true);
+            wifi_ssid = "";
+            wifi_pass = "";
+            wifi_ssid2 = "";
+            wifi_pass2 = "";
+            forceConfigPortal = true;
+            usingBackupWifi = false;
+            wifiCandidateSlot = 0;
+            bleWifiAttemptActive = false;
+            wifiConnectInProgress = false;
+            bootWifiWatchActive = false;
+            wifiConnected = false;
+            ws.disconnect();
+            WiFi.disconnect(true);
+            delay(50);
+            if (!bleProvisioningActive) {
+                startBleProvisioning();
+            }
+            notifyBleStatus("READY");
+            return;
+        }
+
+        String n_ssid = extractJsonField(payload, "ssid");
+        String n_pass = extractJsonField(payload, "password");
+        String n_host = extractJsonField(payload, "host");
+        if (n_host.length() == 0) {
+            n_host = extractJsonField(payload, "server");
+        }
+        n_ssid.trim();
+        n_host.trim();
+
+        if (n_ssid.length() == 0) {
+            notifyBleStatus("FAILED:EMPTY_SSID");
+            return;
+        }
+
+        int n_port = server_port > 0 ? server_port : 8080;
+        if (n_host.length() > 0) {
+            ServerEndpoint ep = parseServerEndpoint(n_host, 8080);
+            n_port = ep.port;
+        } else {
+            n_host = server_host;
+        }
+
+        prefs.putString("ssid", n_ssid);
+        prefs.putString("pass", n_pass);
+        if (n_host.length() > 0) {
+            prefs.putString("server", n_host);
+        }
+        prefs.putInt("port", n_port);
+        prefs.putBool("force_portal", false);
+
+        wifi_ssid = n_ssid;
+        wifi_pass = n_pass;
+        server_host = n_host;
+        server_port = n_port;
+        cachedServerIP = n_host;
+        usingBackupWifi = false;
+        wifiCandidateSlot = 0;
+        forceConfigPortal = false;
+        bootWifiWatchActive = false;
+
+        Serial.printf("[BLE-PROV] Saved NVS creds: ssid='%s', host='%s', port=%d\n",
+            wifi_ssid.c_str(), server_host.c_str(), server_port);
+        notifyBleStatus("SAVED");
+        delay(50);
+        notifyBleStatus("CONNECTING");
+
+        bleShutdownScheduled = false;
+        bleWifiAttemptActive = true;
+        bleWifiAttemptStartedAt = millis();
+        wifiConnectInProgress = false;
+        wifiConnected = false;
+        ws.disconnect();
+        WiFi.setAutoReconnect(false);
+        WiFi.disconnect(true, false);
+        delay(80);
+        WiFi.mode(WIFI_STA);
+        WiFi.setSleep(true); // BLE-Wi-Fi coexistence requires Wi-Fi modem sleep while BLE connection stays up
+        WiFi.begin(wifi_ssid.c_str(), wifi_pass.c_str());
+    }
+
+    if (bleWifiAttemptActive) {
+        if (WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0)) {
+            bleWifiAttemptActive = false;
+            wifiConnected = true;
+            String ipStr = WiFi.localIP().toString();
+            notifyBleStatus("CONNECTED:" + ipStr);
+            bleShutdownScheduled = true;
+            bleShutdownAtMs = millis() + BLE_PROV_SHUTDOWN_DELAY_MS;
+        } else if (millis() - bleWifiAttemptStartedAt >= BLE_PROV_WIFI_TIMEOUT_MS) {
+            bleWifiAttemptActive = false;
+            WiFi.setAutoReconnect(false);
+            WiFi.disconnect(true, false);
+            WiFi.mode(WIFI_OFF);
+            wifiConnected = false;
+            notifyBleStatus("FAILED:WIFI_TIMEOUT");
+            if (!bleClientConnected && bleProvisioningActive) {
+                bleReAdvertiseRequested = true;
+                bleReAdvertiseAtMs = millis() + BLE_PROV_READVERTISE_DELAY_MS;
+            }
+            // Stay in BLE provisioning mode so the user can retry immediately without rebooting.
+        }
+    }
+
+    if (bootWifiWatchActive) {
+        if (WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0)) {
+            bootWifiWatchActive = false;
+            if (bleProvisioningActive && !bleShutdownScheduled) {
+                bleShutdownScheduled = true;
+                bleShutdownAtMs = millis() + BLE_PROV_SHUTDOWN_DELAY_MS;
+            }
+        } else if (millis() - bootWifiWatchStartedAt >= BLE_PROV_BOOT_WIFI_TIMEOUT_MS) {
+            bootWifiWatchActive = false;
+            if (!bleProvisioningActive) {
+                Serial.printf("[WIFI] Saved/fallback Wi-Fi did not connect within %lus. Pausing Wi-Fi and starting BLE provisioning mode...\n",
+                    (unsigned long)(BLE_PROV_BOOT_WIFI_TIMEOUT_MS / 1000));
+                startBleProvisioning();
+            }
+        }
+    }
+}
 
 // --- Wi-Fi Event Tracking & Diagnostic Reason Codes ---
 static volatile uint8_t lastWifiDisconnectReason = 0;
@@ -481,7 +836,9 @@ void onWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
         wifiStaConnected = true;
         wifiConnected = true;
         lastWifiDisconnectReason = 0;
-        triggerWsConnect = true;
+        if (!bleProvisioningActive && !bleShutdownScheduled && !bleWifiAttemptActive) {
+            triggerWsConnect = true;
+        }
         wifiJustGotIP = true;
     } else if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
         wifiStaConnected = false;
@@ -577,16 +934,6 @@ WifiConnectResult connectToWifi(const String& targetSsid, const String& targetPa
     return {false, "ERR_WIFI_TIMEOUT", "Wi-Fi connection timed out while connecting to '" + targetSsid + "'", ""};
 }
 
-void bleProvisionWorkerTask(void* param) {}
-
-void setupBLE() {
-    Serial.println("[USB-MODE] BLE disabled. Operating in high-speed USB CDC streaming mode.");
-}
-
-bool sendBleChunk(const uint8_t* data, size_t len) {
-    return false;
-}
-
 // --- DUAL-CORE AUDIO ENGINE & PSRAM RING BUFFER ---
 // 128,000 bytes in PSRAM provides exactly 4.0s of 16kHz 16-bit PCM headroom.
 // Exact integer multiple of both 640-byte audio frames (200 frames) and 3200-byte batches (40 batches).
@@ -630,6 +977,11 @@ bool micInitialized = false;
 bool vadInitialized = false;
 volatile bool vadExplicitlyDisarmed = false;
 String vadDisarmReason = "OPERATIONAL";
+constexpr int PHYSICAL_MUTE_PIN = 2; // XIAO D1, latching switch to GND
+constexpr int BATTERY_LED_PIN = 4;   // XIAO D3, active HIGH via series resistor
+volatile bool micMuted = false;
+bool remoteMicMute = false;
+bool physicalMicMute = false;
 volatile uint32_t audioFramesCaptured = 0;
 volatile int32_t lastFramePeak = 0;
 
@@ -637,7 +989,7 @@ unsigned long lastSpeechTime = 0;
 unsigned long SILENCE_TIMEOUT = 1400; // 1.4s silence timeout for USB/offline
 const unsigned long WIFI_TAIL_PAD_MS = 280; // 280ms post-VAD tail padding before STREAM_END (250-300ms target)
 const unsigned long WIFI_SILENCE_TIMEOUT_MS = WIFI_TAIL_PAD_MS;
-const unsigned long WS_CONNECT_TIMEOUT_MS = 2000;
+const unsigned long WS_CONNECT_TIMEOUT_MS = 10000;
 const unsigned long WIFI_CONNECT_TIMEOUT_MS = 8000;
 
 // VAD SENSITIVITY & CONTINUITY TUNING:
@@ -804,6 +1156,79 @@ int readBatteryMv() {
 
 int calculateBatteryPct() {
     return readBatteryTelemetry().batteryPct;
+}
+
+void updateBatteryLed() {
+    static unsigned long lastSampleMs = 0;
+    static int pulses = 0;
+    const unsigned long now = millis();
+    constexpr unsigned long cycleMs = 4000;
+    const unsigned long elapsed = now - lastSampleMs;
+    if (elapsed >= cycleMs) {
+        lastSampleMs = now;
+        const int pct = readBatteryTelemetry().batteryPct;
+        pulses = pct < 0 ? 0 : (pct <= 20 ? 1 : (pct <= 50 ? 2 : 3));
+    }
+    const unsigned long phase = now - lastSampleMs;
+    digitalWrite(BATTERY_LED_PIN, phase < static_cast<unsigned long>(pulses) * 300 && phase % 300 < 100);
+}
+
+void applyMicrophoneMute() {
+    const bool mute = remoteMicMute || physicalMicMute;
+    if (mute != micMuted) {
+        if (mute) micMuted = true;
+        speechArmed = false;
+        speechStreak = 0;
+        hangoverFrames = 0;
+        lastVadState = false;
+        portENTER_CRITICAL(&ringBufMux);
+        ringHead = 0;
+        ringTail = audioRingCapacity - audioPreRollBytes;
+        if (audioRingBuffer != nullptr) {
+            memset(audioRingBuffer + ringTail, 0, audioPreRollBytes);
+        }
+        portEXIT_CRITICAL(&ringBufMux);
+        micMuted = mute;
+    }
+
+    if (usbAuthenticated) Serial.println(mute ? "SL:MIC:MUTED" : "SL:MIC:UNMUTED");
+    if (ws.isConnected() && serverAuthenticated) {
+        ws.sendTXT(mute ? "OK:MIC_MUTED" : "OK:MIC_UNMUTED");
+    }
+    if (!mute) return;
+
+    // Close the transport after reporting mute so the hub drops a partial stream.
+    if (usbStreamActive) {
+        Serial.printf("SL:STREAM_END:%u:%u\n", (unsigned int)usbStreamSeq, (unsigned int)totalStreamBytes);
+        usbStreamActive = false;
+    }
+    if (hasActiveStream) {
+        ws.sendTXT("STREAM_END");
+        hasActiveStream = false;
+    }
+    if (isOfflineRecording) {
+        if (offlineIncidentFile) offlineIncidentFile.close();
+        LittleFS.remove(currentIncidentPath);
+        isOfflineRecording = false;
+    }
+    closeArchiveUploadHandle();
+    isStreaming = false;
+    streamStartMs = 0;
+}
+
+void pollPhysicalMute() {
+    static unsigned long lastClosedMs = 0;
+    const unsigned long now = millis();
+    if (digitalRead(PHYSICAL_MUTE_PIN) == LOW) {
+        lastClosedMs = now;
+        if (!physicalMicMute) {
+            physicalMicMute = true;
+            applyMicrophoneMute();
+        }
+    } else if (physicalMicMute && now - lastClosedMs >= 35) {
+        physicalMicMute = false;
+        applyMicrophoneMute();
+    }
 }
 
 // --- CAMERA SUBSYSTEM (OV3660 Dedicated Calibration) ---
@@ -1077,6 +1502,7 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
                         server_port = n_port;
                         cachedServerIP = n_server;
                         usingBackupWifi = false;
+                        wifiCandidateSlot = 0;
                         forceConfigPortal = false;
 
                         ws.sendTXT("OK:CONFIG_WIFI_SAVED");
@@ -1086,29 +1512,33 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
                         Serial.println("[SYS] Rebooting to connect to updated checkpoint...");
                         ESP.restart();
                     }
+                } else if (msg == "CMD:MUTE" || msg == "CMD:UNMUTE") {
+                    remoteMicMute = (msg == "CMD:MUTE");
+                    applyMicrophoneMute();
                 } else if (msg == "CMD:FORGET_WIFI" || msg == "CMD:RESET_WIFI") {
                     Serial.println("\n[SYS] >>> RECEIVED 'CMD:FORGET_WIFI' FROM DASHBOARD! <<<");
-                    Serial.println("[SYS] Erasing Wi-Fi credentials from NVS flash and arming Setup Portal...");
+                    Serial.println("[SYS] Erasing Wi-Fi credentials from NVS flash and entering BLE Provisioning...");
                     prefs.remove("ssid");
                     prefs.remove("pass");
                     prefs.remove("ssid2");
                     prefs.remove("pass2");
-                    prefs.remove("token");
-                    prefs.remove("pcode_pending");
                     prefs.putBool("force_portal", true);
                     wifi_ssid = "";
                     wifi_pass = "";
                     wifi_ssid2 = "";
                     wifi_pass2 = "";
-                    pin_device_token = "";
-                    hasStoredCredentials = false;
+                    wifiConnected = false;
                     serverAuthenticated = false;
-                    isDevicePaired = false;
+                    usingBackupWifi = false;
+                    wifiCandidateSlot = 0;
                     forceConfigPortal = true;
+                    bootWifiWatchActive = false;
+                    bleWifiAttemptActive = false;
+                    wifiConnectInProgress = false;
                     ws.disconnect();
-                    delay(500);
-                    Serial.println("[SYS] Rebooting into Setup Portal (SecureLink-Setup / 192.168.4.1)...");
-                    ESP.restart();
+                    WiFi.disconnect(true);
+                    startBleProvisioning();
+                    notifyBleStatus("READY");
                 } else if (msgType == "pairing_success") {
                     String newToken = extractJsonField(msg, "device_token");
                     if (newToken.length() > 0) {
@@ -1159,7 +1589,8 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
                 }
             }
             break;
-        case WStype_DISCONNECTED:
+        case WStype_DISCONNECTED: {
+            bool wasAuth = serverAuthenticated;
             websocketConnected = false;
             serverAuthenticated = false;
             hasActiveStream = false;
@@ -1168,7 +1599,49 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
             closeArchiveUploadHandle();
             resetRingTailToPreRoll();
             wsSendFailStreak = 0;
-            Serial.println("[WS] Disconnected");
+
+            String reasonText = "";
+            uint16_t closeCode = 0;
+            if (payload != nullptr && length > 0) {
+                bool printable = true;
+                for (size_t i = 0; i < length; i++) {
+                    if (payload[i] < 0x20 || payload[i] > 0x7E) {
+                        printable = false;
+                        break;
+                    }
+                }
+                if (printable) {
+                    for (size_t i = 0; i < length; i++) {
+                        reasonText += (char)payload[i];
+                    }
+                } else {
+                    if (length >= 2) {
+                        closeCode = ((uint16_t)payload[0] << 8) | payload[1];
+                        for (size_t i = 2; i < length; i++) {
+                            if (payload[i] >= 0x20 && payload[i] <= 0x7E) {
+                                reasonText += (char)payload[i];
+                            }
+                        }
+                    }
+                    if (reasonText.length() == 0) {
+                        reasonText = "binary_payload_len=" + String((unsigned int)length);
+                    }
+                }
+            } else {
+                reasonText = "none";
+            }
+
+            Serial.printf(
+                "[WS] Disconnected (wasAuth=%s, closeCode=%u, reason='%s', payloadLen=%u, wifiStatus=%d, rssi=%d, freeHeap=%lu)\n",
+                wasAuth ? "true" : "false",
+                (unsigned int)closeCode,
+                reasonText.c_str(),
+                (unsigned int)length,
+                (int)WiFi.status(),
+                (int)WiFi.RSSI(),
+                (unsigned long)ESP.getFreeHeap()
+            );
+
             if (!usbAuthenticated) {
                 if (wsDisconnectedSinceMs == 0) {
                     wsDisconnectedSinceMs = millis();
@@ -1177,12 +1650,8 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
                 if (wsConsecutiveDisconnects >= WS_MAX_CONSECUTIVE_DISCONNECTS) {
                     wsConsecutiveDisconnects = 0;
                     if (!isRemoteOrTunnelHost(server_host)) {
-                        Serial.printf("[WS] %d consecutive disconnects on local host; clearing stale server IP and NVS server host for UDP 8888 discovery.\n", WS_MAX_CONSECUTIVE_DISCONNECTS);
+                        Serial.printf("[WS] %d consecutive disconnects on local host; clearing cachedServerIP for UDP 8888 discovery while retaining saved NVS host '%s'.\n", WS_MAX_CONSECUTIVE_DISCONNECTS, server_host.c_str());
                         cachedServerIP = "";
-                        server_host = "";
-                        prefs.remove("server");
-                        prefs.remove("server_ip");
-                        prefs.remove("server_host");
                     } else {
                         Serial.printf("[WS] %d consecutive disconnects on tunnel/remote host; preserving saved host '%s'.\n", WS_MAX_CONSECUTIVE_DISCONNECTS, server_host.c_str());
                         cachedServerIP = server_host;
@@ -1190,6 +1659,27 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
                     ws.disconnect();
                 }
             }
+            break;
+        }
+        case WStype_ERROR: {
+            String errText = "";
+            if (payload != nullptr && length > 0) {
+                for (size_t i = 0; i < length; i++) {
+                    if (payload[i] >= 0x20 && payload[i] <= 0x7E) {
+                        errText += (char)payload[i];
+                    }
+                }
+            }
+            Serial.printf("[WS-ERR] WStype_ERROR (len=%u, detail='%s', wifiStatus=%d, freeHeap=%lu)\n",
+                (unsigned int)length,
+                errText.length() > 0 ? errText.c_str() : "none",
+                (int)WiFi.status(),
+                (unsigned long)ESP.getFreeHeap());
+            break;
+        }
+        case WStype_PING:
+        case WStype_PONG:
+            lastServerPongMs = millis();
             break;
         default:
             break;
@@ -1229,12 +1719,12 @@ void setupMicrophone() {
 void loadPreferences() {
     prefs.begin("securelink", false);
     forceConfigPortal = prefs.getBool("force_portal", false);
-    if (forceConfigPortal) {
+    if (forceConfigPortal || !prefs.isKey("ssid")) {
         wifi_ssid = "";
         wifi_pass = "";
     } else {
-        wifi_ssid = prefs.getString("ssid", "SLTYMTBLLS");
-        wifi_pass = prefs.getString("pass", "9945SUmaxx!");
+        wifi_ssid = prefs.getString("ssid", "");
+        wifi_pass = prefs.getString("pass", "");
     }
     wifi_ssid2 = prefs.getString("ssid2", "");
     wifi_pass2 = prefs.getString("pass2", "");
@@ -1248,6 +1738,9 @@ void loadPreferences() {
     Serial.printf("[CFG] Primary Wi-Fi SSID: '%s'\n", wifi_ssid.c_str());
     if (wifi_ssid2.length() > 0) {
         Serial.printf("[CFG] Backup/Roaming Wi-Fi SSID: '%s'\n", wifi_ssid2.c_str());
+    }
+    if (strlen(FALLBACK_WIFI_SSID) > 0) {
+        Serial.printf("[CFG] Built-in Fallback Wi-Fi SSID: '%s'\n", FALLBACK_WIFI_SSID);
     }
     Serial.printf("[CFG] Stored Server Host: '%s:%d'\n", server_host.c_str(), server_port);
     Serial.printf("[CFG] Device Token: %s (Has Credentials: %s | Server Authenticated: NO)\n",
@@ -1380,6 +1873,7 @@ void startConfigPortal() {
             prefs.putBool("force_portal", false);
             forceConfigPortal = false;
             usingBackupWifi = false;
+            wifiCandidateSlot = 0;
             if (new_pcode.length() == 6) {
                 prefs.putString("pcode_pending", new_pcode);
             }
@@ -1473,29 +1967,71 @@ void startConfigPortal() {
     }
 }
 
-void startNextWifiConnect() {
-    String targetSsid = wifi_ssid;
-    String targetPass = wifi_pass;
-    if (usingBackupWifi && wifi_ssid2.length() > 0) {
-        targetSsid = wifi_ssid2;
-        targetPass = wifi_pass2;
-    } else if (targetSsid.length() == 0 && wifi_ssid2.length() > 0) {
-        usingBackupWifi = true;
-        targetSsid = wifi_ssid2;
-        targetPass = wifi_pass2;
+bool hasAnyConfiguredWifi() {
+    return wifi_ssid.length() > 0 || wifi_ssid2.length() > 0 || strlen(FALLBACK_WIFI_SSID) > 0;
+}
+
+bool getWifiSlotCredentials(int slot, String& outSsid, String& outPass, const char*& outLabel) {
+    if (slot == 0) {
+        if (wifi_ssid.length() == 0) return false;
+        outSsid = wifi_ssid;
+        outPass = wifi_pass;
+        outLabel = "primary";
+        return true;
     }
-    if (targetSsid.length() == 0) return;
+    if (slot == 1) {
+        if (wifi_ssid2.length() == 0 || wifi_ssid2 == wifi_ssid) return false;
+        outSsid = wifi_ssid2;
+        outPass = wifi_pass2;
+        outLabel = "backup";
+        return true;
+    }
+    if (slot == 2) {
+        if (strlen(FALLBACK_WIFI_SSID) == 0) return false;
+        String fbSsid = String(FALLBACK_WIFI_SSID);
+        if (fbSsid == wifi_ssid || fbSsid == wifi_ssid2) return false;
+        outSsid = fbSsid;
+        outPass = String(FALLBACK_WIFI_PASS);
+        outLabel = "fallback";
+        return true;
+    }
+    return false;
+}
+
+int findNextValidWifiSlot(int startSlot) {
+    int normalized = ((startSlot % 3) + 3) % 3;
+    for (int i = 0; i < 3; i++) {
+        int candidate = (normalized + i) % 3;
+        String s, p;
+        const char* lbl = nullptr;
+        if (getWifiSlotCredentials(candidate, s, p, lbl)) {
+            return candidate;
+        }
+    }
+    return -1;
+}
+
+void startNextWifiConnect() {
+    int slot = findNextValidWifiSlot(wifiCandidateSlot);
+    if (slot < 0) return;
+
+    String targetSsid = "";
+    String targetPass = "";
+    const char* targetLabel = "primary";
+    if (!getWifiSlotCredentials(slot, targetSsid, targetPass, targetLabel)) return;
+
+    wifiCandidateSlot = slot;
+    usingBackupWifi = (slot != 0);
     wifiConnectInProgress = true;
     wifiConnectStartedAt = millis();
     WiFi.mode(WIFI_STA);
     WiFi.setSleep(false);
     WiFi.begin(targetSsid.c_str(), targetPass.c_str());
-    Serial.printf("[WIFI] Connecting to %s SSID '%s'...\n",
-        usingBackupWifi ? "backup" : "primary", targetSsid.c_str());
+    Serial.printf("[WIFI] Connecting to %s SSID '%s'...\n", targetLabel, targetSsid.c_str());
 }
 
 void discoverCheckpoint() {
-    if (hasActiveStream || hasPendingWsConnect || ws.isConnected() || wifiConnectInProgress) return;
+    if (hasActiveStream || hasPendingWsConnect || ws.isConnected() || wifiConnectInProgress || bleWifiAttemptActive || bleProvisioningActive || bleShutdownScheduled) return;
 
     String pendingPcode = prefs.getString("pcode_pending", "");
     bool hasPendingPairing = (pendingPcode.length() == 6);
@@ -1509,7 +2045,7 @@ void discoverCheckpoint() {
     }
 
     if (WiFi.status() != WL_CONNECTED) {
-        if (wifi_ssid.length() == 0 && wifi_ssid2.length() == 0) return;
+        if (!hasAnyConfiguredWifi()) return;
         startNextWifiConnect();
         return;
     }
@@ -1613,7 +2149,7 @@ void closeArchiveUploadHandle(const char* reason) {
 
 void processArchiveUpload() {
     // Yield immediately whenever live VAD speech or streaming is active so archives never starve live audio
-    if (speechArmed || isStreaming || hasActiveStream) {
+    if (micMuted || speechArmed || isStreaming || hasActiveStream) {
         if (isUploadingArchive) {
             closeArchiveUploadHandle("[INC] Yielded archive upload to live VAD speech");
         }
@@ -1764,8 +2300,13 @@ void handleSerialCommands() {
                 Serial.printf("SL:VAD:RECOVER:FAIL:mic=%d:vad=%d\n", micInitialized ? 1 : 0, vadInitialized ? 1 : 0);
             }
             Serial.flush();
+        } else if (line == "SL:MUTE" || line == "SL:UNMUTE") {
+            remoteMicMute = (line == "SL:MUTE");
+            applyMicrophoneMute();
+            Serial.flush();
         } else if (line == "SL:TRIGGER:DANGER") {
             Serial.println("[USB] *** THREAT ALERT: TRIGGER DANGER DETECTED ***");
+            captureIncidentSnapshot();
         } else if (line.startsWith("{") && line.indexOf("\"provision\"") >= 0) {
             Serial.println("{\"type\":\"ack\",\"cmd\":\"provision\",\"status\":\"received\"}");
             String n_ssid = extractJsonField(line, "ssid");
@@ -1784,6 +2325,7 @@ void handleSerialCommands() {
                 prefs.putBool("force_portal", false);
                 forceConfigPortal = false;
                 usingBackupWifi = false;
+                wifiCandidateSlot = 0;
                 wifi_ssid = n_ssid;
                 wifi_pass = n_pass;
                 server_host = n_server;
@@ -1802,9 +2344,14 @@ void handleSerialCommands() {
 void audioRecordTask(void* pvParameters) {
     Serial.println("[AUDIO] Core 1 Audio Engine task running at Priority 5.");
     while (true) {
+        // Drain I2S while muted so stale DMA frames cannot become post-mute pre-roll.
+        const bool wasMuted = micMuted || digitalRead(PHYSICAL_MUTE_PIN) == LOW;
         size_t bytesRead = I2S.readBytes((char*)audioBuffer, sizeof(audioBuffer));
         if (bytesRead != sizeof(audioBuffer)) {
             vTaskDelay(pdMS_TO_TICKS(2));
+            continue;
+        }
+        if (wasMuted || micMuted || digitalRead(PHYSICAL_MUTE_PIN) == LOW) {
             continue;
         }
         audioFramesCaptured++;
@@ -1842,7 +2389,7 @@ void audioRecordTask(void* pvParameters) {
             if (hangoverFrames > 0) hangoverFrames--;
         }
 
-        speechArmed = !vadExplicitlyDisarmed && ((speechStreak >= SPEECH_STREAK_REQUIRED) || (hangoverFrames > 0));
+        speechArmed = !micMuted && !vadExplicitlyDisarmed && ((speechStreak >= SPEECH_STREAK_REQUIRED) || (hangoverFrames > 0));
 
         // Dynamic ambient floor tracking: adaptively track background when speech is inactive
         if (!speechArmed && isSpeech == 0) {
@@ -1867,6 +2414,10 @@ void audioRecordTask(void* pvParameters) {
         // 4. Synchronized append to PSRAM Ring Buffer
         if (audioRingBuffer != nullptr) {
             portENTER_CRITICAL(&ringBufMux);
+            if (micMuted) {
+                portEXIT_CRITICAL(&ringBufMux);
+                continue;
+            }
             size_t writeHead = ringHead;
             for (size_t i = 0; i < sizeof(audioOutBuf); i++) {
                 audioRingBuffer[(writeHead + i) % audioRingCapacity] = audioOutBuf[i];
@@ -1903,16 +2454,17 @@ void setup() {
     Serial.printf("[SYS] CPU Clock: %d MHz\n", getCpuFrequencyMhz());
 
     pinMode(0, INPUT_PULLUP); // XIAO ESP32S3 Boot button
+    pinMode(PHYSICAL_MUTE_PIN, INPUT_PULLUP);
+    pinMode(BATTERY_LED_PIN, OUTPUT);
+    digitalWrite(BATTERY_LED_PIN, LOW);
+    physicalMicMute = digitalRead(PHYSICAL_MUTE_PIN) == LOW;
+    micMuted = physicalMicMute;
     loadPreferences();
     initDeviceIdentity(); // Compute persistent hardware ID & BLE device name
 
-    // 2. CRITICAL FIX: INITIALIZE BLE FIRST!
-    // BLE is active immediately upon boot so phone can discover and pair without buttons or cables
-    setupBLE();
-
-    // If Boot button is manually held at power-on or FORGET_WIFI armed setup mode, enter captive portal
-    if (digitalRead(0) == LOW || forceConfigPortal) {
-        Serial.println("[SYS] Launching SecureLink-Setup Portal (192.168.4.1)...");
+    // If Boot button is manually held at power-on, enter legacy HTTP captive portal
+    if (digitalRead(0) == LOW) {
+        Serial.println("[SYS] Boot button held -> Launching legacy Setup Portal...");
         startConfigPortal();
     }
 
@@ -1961,14 +2513,21 @@ void setup() {
         Serial.println("[ERR] LittleFS Mount Failed");
     }
 
-    // 4. USB-PRIORITY + WI-FI WIRELESS FALLBACK INITIALIZATION
+    // 4. USB-PRIORITY + WI-FI + PHONE-ONLY BLE PROVISIONING FALLBACK
     Serial.println("[USB] Direct USB CDC Mode Active. Awaiting Central System Handshake...");
     WiFi.onEvent(onWiFiEvent);
     WiFi.mode(WIFI_STA);
     WiFi.setSleep(false);
-    String pendingPcode = prefs.getString("pcode_pending", "");
-    if ((wifi_ssid.length() > 0 || wifi_ssid2.length() > 0) && (hasStoredCredentials || pendingPcode.length() == 6)) {
+    printBleWifiDiagnostics("BOOT");
+    if (forceConfigPortal || !hasAnyConfiguredWifi()) {
+        Serial.println("[SYS] No saved Wi-Fi credentials (or reset requested). Starting BLE provisioning...");
+        startBleProvisioning();
+    } else {
         startNextWifiConnect();
+        bootWifiWatchActive = true;
+        bootWifiWatchStartedAt = millis();
+        Serial.printf("[WIFI] Waiting up to %lus for Wi-Fi before falling back to BLE provisioning...\n",
+            (unsigned long)(BLE_PROV_BOOT_WIFI_TIMEOUT_MS / 1000));
     }
 }
 
@@ -1997,6 +2556,8 @@ bool sendUsbAudioChunk(const uint8_t* pcm, size_t size) {
 }
 
 void loop() {
+    pollPhysicalMute();
+    updateBatteryLed();
     handleSerialCommands();
 
     // --- USB CDC CONNECTION DETECTION & AUTO-HANDSHAKE ---
@@ -2035,7 +2596,7 @@ void loop() {
         if (millis() - lastUsbHeartbeatMs >= 2000) {
             lastUsbHeartbeatMs = millis();
             BatteryTelemetry bt = readBatteryTelemetry();
-            const char* vadStr = vadExplicitlyDisarmed ? "VAD DISARMED" : (speechArmed ? "SPEECH DETECTED" : (vadInitialized ? "VAD ARMED" : "VAD INIT FAIL"));
+            const char* vadStr = micMuted ? "MIC MUTED" : (vadExplicitlyDisarmed ? "VAD DISARMED" : (speechArmed ? "SPEECH DETECTED" : (vadInitialized ? "VAD ARMED" : "VAD INIT FAIL")));
             Serial.printf("SL:PING:%d:%d:%s:%d:%d:%lu:%d:%s\n",
                 bt.batteryPct,
                 bt.batteryMv,
@@ -2050,11 +2611,8 @@ void loop() {
         }
     }
 
-    // Flush any deferred BLE notifications queued from inside onWrite callbacks.
-    // This MUST run from loop() context, never from inside a BLE callback.
-    flushDeferredBleTx();
-
-    // Wireless transport gated behind usbAuthenticated below
+    // Run non-blocking BLE Wi-Fi provisioning state machine (credentials, 15s timeout, 500ms deinit)
+    processBleProvisioningLoop();
 
     // Check for Boot button held for 2 seconds anytime to enter setup portal
     static unsigned long btnHoldStart = 0;
@@ -2069,22 +2627,37 @@ void loop() {
         btnHoldStart = 0;
     }
 
-    // Maintain BLE advertising if phone companion disconnected
-    if (!bleClientConnected && oldBleClientConnected) {
-        delay(300);
-        pBleServer->startAdvertising();
-        Serial.println("[BLE] Restarted advertising after companion disconnect.");
-        oldBleClientConnected = bleClientConnected;
-    }
-    if (bleClientConnected && !oldBleClientConnected) {
-        oldBleClientConnected = bleClientConnected;
-    }
-
-    // Check for completed non-blocking snapshot frame (Wi-Fi & BLE Multi-Channel Routing)
-    if (readySnapshotFb != nullptr) {
+    // Check for completed non-blocking snapshot frame (USB, Wi-Fi & BLE Multi-Channel Routing)
+    if (readySnapshotFb != nullptr && !(usbAuthenticated && usbStreamActive && (millis() - snapshotStartedAt < 2500))) {
         camera_fb_t* fb = readySnapshotFb;
         readySnapshotFb = nullptr;
-        if (ws.isConnected() && serverAuthenticated) {
+        if (usbAuthenticated) {
+            // USB Route: Framed SL:SNAP:<len>\n header followed by raw JPEG bytes
+            if (fb != nullptr && fb->buf != nullptr && fb->len > 0) {
+                Serial.printf("SL:SNAP:%u\n", (unsigned int)fb->len);
+                size_t totalSent = 0;
+                unsigned long lastWriteMs = millis();
+                while (totalSent < fb->len && usbAuthenticated) {
+                    size_t chunkLen = min((size_t)1024, fb->len - totalSent);
+                    size_t written = Serial.write(fb->buf + totalSent, chunkLen);
+                    if (written == 0) {
+                        if (millis() - lastWriteMs > 500) {
+                            break;
+                        }
+                        delay(2);
+                        continue;
+                    }
+                    totalSent += written;
+                    lastWriteMs = millis();
+                }
+                Serial.flush();
+                if (totalSent == fb->len) {
+                    Serial.printf("[CAM] Incident snapshot sent to server over USB (%u bytes)\n", (unsigned int)fb->len);
+                } else {
+                    Serial.printf("[CAM] USB snapshot transfer incomplete (%u/%u bytes)\n", (unsigned int)totalSent, (unsigned int)fb->len);
+                }
+            }
+        } else if (ws.isConnected() && serverAuthenticated) {
             // Wi-Fi Route: WebSocket Text Header + Binary Buffer
             if (fb != nullptr && fb->buf != nullptr && fb->len > 0) {
                 String header = "SNAP:" + String(fb->len);
@@ -2112,7 +2685,9 @@ void loop() {
     if (wifiJustGotIP) {
         wifiJustGotIP = false;
         WiFi.setSleep(false);
-        triggerWsConnect = true;
+        if (!bleProvisioningActive && !bleShutdownScheduled && !bleWifiAttemptActive) {
+            triggerWsConnect = true;
+        }
         Serial.printf("[WIFI-EVT] Got IP: %s\n", WiFi.localIP().toString().c_str());
     }
     if (wifiJustDisconnected) {
@@ -2138,27 +2713,39 @@ void loop() {
     } else {
         ws.loop();
 
-        if (wifiConnectInProgress) {
+        if (bleProvisioningActive && !bleWifiAttemptActive) {
+            wifiConnectInProgress = false;
+        } else if (wifiConnectInProgress) {
             if (WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0)) {
                 wifiConnectInProgress = false;
                 wifiConnected = true;
                 wifiFailStreak = 0;
-                triggerWsConnect = true;
+                if (!bleProvisioningActive && !bleShutdownScheduled && !bleWifiAttemptActive) {
+                    triggerWsConnect = true;
+                }
                 WiFi.setSleep(false);
             } else if (millis() - wifiConnectStartedAt > WIFI_CONNECT_TIMEOUT_MS) {
                 wifiConnectInProgress = false;
                 wifiFailStreak++;
-                if (wifi_ssid2.length() > 0 && wifi_ssid.length() > 0) {
-                    usingBackupWifi = !usingBackupWifi;
-                    Serial.printf("[WIFI] Connect timed out; switching to %s SSID ('%s').\n",
-                        usingBackupWifi ? "backup" : "primary",
-                        usingBackupWifi ? wifi_ssid2.c_str() : wifi_ssid.c_str());
+                int nextSlot = findNextValidWifiSlot((wifiCandidateSlot + 1) % 3);
+                if (nextSlot >= 0 && nextSlot != wifiCandidateSlot) {
+                    wifiCandidateSlot = nextSlot;
+                    usingBackupWifi = (nextSlot != 0);
+                    String nextSsid, nextPass;
+                    const char* nextLabel = "primary";
+                    if (getWifiSlotCredentials(nextSlot, nextSsid, nextPass, nextLabel)) {
+                        Serial.printf("[WIFI] Connect timed out; switching to %s SSID '%s'.\n",
+                            nextLabel, nextSsid.c_str());
+                    }
+                    if (!bleProvisioningActive && !bleShutdownScheduled && !bleWifiAttemptActive) {
+                        startNextWifiConnect();
+                    }
                 }
             }
         }
 
         if (ws.isConnected() && serverAuthenticated && lastServerPongMs > 0 && (millis() - lastServerPongMs > WS_PONG_TIMEOUT_MS)) {
-            Serial.println("[WS-WATCHDOG] No server PONG/text for >15s; forcing disconnect.");
+            Serial.printf("[WS-WATCHDOG] No server PONG/text for >%lus; forcing disconnect.\n", (unsigned long)(WS_PONG_TIMEOUT_MS / 1000));
             hasActiveStream = false;
             isStreaming = false;
             serverAuthenticated = false;
@@ -2174,16 +2761,14 @@ void loop() {
             hasPendingWsConnect = false;
             ws.disconnect();
             if (!isRemoteOrTunnelHost(server_host)) {
-                cachedServerIP = ""; // Fall back to UDP 8888 discovery on next attempt
+                cachedServerIP = ""; // Clear RAM cache to allow UDP 8888 discovery while keeping NVS server_host intact
                 wsConsecutiveDisconnects++;
                 if (wsConsecutiveDisconnects >= WS_MAX_CONSECUTIVE_DISCONNECTS) {
                     wsConsecutiveDisconnects = 0;
-                    server_host = "";
-                    prefs.remove("server");
-                    prefs.remove("server_ip");
-                    prefs.remove("server_host");
+                    Serial.printf("[WS] %d consecutive connect timeouts; retaining saved NVS host '%s' and retrying via UDP/fallback.\n", WS_MAX_CONSECUTIVE_DISCONNECTS, server_host.c_str());
+                } else {
+                    Serial.println("[WS] Connect attempt timed out; cleared cached server IP for UDP discovery.");
                 }
-                Serial.println("[WS] Connect attempt timed out; cleared cached server IP for UDP discovery.");
             } else {
                 cachedServerIP = server_host;
                 wsConsecutiveDisconnects = 0;
@@ -2195,7 +2780,7 @@ void loop() {
         if (ws.isConnected() && serverAuthenticated) {
             wsDisconnectedSinceMs = 0;
             wsWatchdogTrips = 0;
-        } else {
+        } else if (!bleProvisioningActive && !bleShutdownScheduled && !bleWifiAttemptActive) {
             if (wsDisconnectedSinceMs == 0) {
                 wsDisconnectedSinceMs = millis();
             }
@@ -2233,7 +2818,7 @@ void loop() {
             }
         }
 
-        if (!ws.isConnected() && !hasPendingWsConnect && !wifiConnectInProgress) {
+        if (!ws.isConnected() && !hasPendingWsConnect && !wifiConnectInProgress && !bleWifiAttemptActive && !bleProvisioningActive && !bleShutdownScheduled) {
             if (triggerWsConnect || (millis() - lastDiscoverAttemptMs >= 4000)) {
                 triggerWsConnect = false;
                 lastDiscoverAttemptMs = millis();
@@ -2243,8 +2828,8 @@ void loop() {
     }
 
     // --- AUDIO STREAMING & RECORDING PIPELINE (USB PRIORITY WITH OFFLINE FALLBACK) ---
-    // TRIGGER STREAMING WHEN VOICE IS DETECTED
-    if (speechArmed) {
+    // TRIGGER STREAMING WHEN VOICE IS DETECTED (SUPPRESSED WHILE MIC IS MUTED)
+    if (!micMuted && speechArmed) {
         lastSpeechTime = millis();
         if (!isStreaming) {
             if (usbAuthenticated) {
@@ -2288,6 +2873,18 @@ void loop() {
                 Serial.printf("[VAD] Recording locally to %s.\n", currentIncidentPath.c_str());
             }
         }
+    }
+
+    if (micMuted && isStreaming) {
+        usbStreamActive = false;
+        hasActiveStream = false;
+        if (isOfflineRecording) {
+            isOfflineRecording = false;
+            if (offlineIncidentFile) offlineIncidentFile.close();
+        }
+        isStreaming = false;
+        streamStartMs = 0;
+        resetRingTailToPreRoll();
     }
 
     // ACTIVE STREAMING / LOCAL RECORDING ENGINE (USB FRAMED PCM TRANSMISSION)
@@ -2500,7 +3097,8 @@ void loop() {
             lastHeartbeatMs = millis();
             int rssi = WiFi.RSSI();
             BatteryTelemetry bt = readBatteryTelemetry();
-            ws.sendTXT("PING:" + String(rssi) + ":" + String(bt.batteryPct) + ":" + String(bt.batteryMv));
+            ws.sendTXT("PING:" + String(rssi) + ":" + String(bt.batteryPct) + ":" +
+                String(bt.batteryMv) + ":" + (micMuted ? "1" : "0"));
         }
     }
 
@@ -2510,7 +3108,7 @@ void loop() {
     // In dual-core mode, audio sampling runs on Core 1. When not actively streaming,
     // yield Core 0 to the FreeRTOS idle task (waiti) for 10ms to drop CPU load from 100% to ~2%
     // and keep the ESP32 cool to the touch!
-    if (!isStreaming && !isUploadingArchive) {
+    if (!isStreaming && !isUploadingArchive && !hasPendingWsConnect) {
         delay(10);
     } else {
         delay(2);

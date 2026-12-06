@@ -13,6 +13,7 @@ import subprocess
 import threading
 import time
 import traceback
+import unicodedata
 import wave
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -27,8 +28,7 @@ import scipy.signal as signal
 import torch
 import torch.nn.functional as F
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, Response, HTTPException
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
+import httpx
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 import uvicorn
 
@@ -37,6 +37,11 @@ from mobile_pairing import MobilePairingManager, PairingState
 from ordinary_speech_preview import OrdinarySpeechPreview
 from usb_audio_diagnostics import AudioCapture, LIMIT_LEVEL, USBAudioDiagnostics
 from incident_store import IncidentStore, VALID_REVIEW_STATUSES
+from incident_media import (
+    MASKED_SNAPSHOT, NO_CACHE, evidence_file, masked_wav, media_response,
+    read_evidence, require_local_operator,
+)
+from cloud_review import compare_incident
 
 import sys
 
@@ -131,9 +136,6 @@ UNCERTAIN_REVIEW_AUDIO_DIR = os.path.join(BASE_DIR, "recordings_review")
 os.makedirs(AUDIO_RECORDINGS_DIR, exist_ok=True)
 os.makedirs(SNAPSHOTS_RECORDINGS_DIR, exist_ok=True)
 os.makedirs(UNCERTAIN_REVIEW_AUDIO_DIR, exist_ok=True)
-
-# Mount recordings directory so dashboard and client devices can fetch/replay audio and snapshots
-app.mount("/recordings", StaticFiles(directory=RECORDINGS_DIR), name="recordings")
 
 @app.on_event("startup")
 async def startup_route_logging():
@@ -332,7 +334,21 @@ ui_clients = set()
 registered_devices = {}
 active_pins = {} # Map of websocket -> device_id
 pin_active_sockets = {} # Authoritative map of device_id -> newest active websocket
+pin_muted_states: Dict[str, bool] = {} # In-memory per-pin mic mute state (default False)
 harmful_words_only = False # Default False so all speech during testing is visible on the dashboard!
+
+
+def is_pin_muted(pin_id: Optional[str]) -> bool:
+    clean_id = str(pin_id or "").strip().upper()
+    if not clean_id:
+        return False
+    if pin_muted_states.get(clean_id, False):
+        return True
+    if usb_mgr.is_authenticated and str(usb_mgr.device_id or "").upper() == clean_id:
+        return usb_mgr.vad_state == "MIC MUTED"
+    return clean_id in pin_active_sockets and bool(
+        registered_devices.get(clean_id, {}).get("firmware_muted", False)
+    )
 
 # --- SECURE DEVICE PAIRING & TOKEN PERSISTENCE ---
 DEVICE_CREDENTIALS_FILE = os.path.join(BASE_DIR, "device_credentials.json")
@@ -432,6 +448,24 @@ def verify_device_token(device_id: str, token: str) -> bool:
     actual_hash = hash_device_token(token)
     return secrets.compare_digest(expected_hash, actual_hash)
 
+
+def diagnose_device_token_failure(device_id: str, token: str) -> str:
+    if not device_id:
+        return "MISSING_DEVICE_ID"
+    if not token:
+        return "MISSING_TOKEN"
+    creds = load_device_credentials()
+    dev_entry = creds.get(device_id)
+    if not dev_entry:
+        return "UNREGISTERED_DEVICE"
+    expected_hash = dev_entry.get("token_hash", "")
+    if not expected_hash:
+        return "EMPTY_STORED_HASH"
+    actual_hash = hash_device_token(token)
+    if secrets.compare_digest(expected_hash, actual_hash):
+        return "OK"
+    return "TOKEN_MISMATCH"
+
 def init_registered_devices_from_credentials():
     creds = load_device_credentials()
     for dev_id, info in creds.items():
@@ -452,7 +486,7 @@ def init_registered_devices_from_credentials():
 
 # --- CLOUDFLARE QUICK TUNNEL, MOBILE PAIRING & SQLITE INCIDENT STORE ---
 TUNNEL_CONFIG_FILE = os.path.join(BASE_DIR, "tunnel_config.json")
-INCIDENTS_DB_FILE = os.path.join(BASE_DIR, "incidents.db")
+INCIDENTS_DB_FILE = os.getenv("SECURELINK_INCIDENTS_DB") or os.path.join(BASE_DIR, "incidents.db")
 incident_store = IncidentStore(INCIDENTS_DB_FILE)
 current_cloud_tunnel_url: Optional[str] = None
 active_mobile_clients: Dict[WebSocket, dict] = {}
@@ -520,7 +554,18 @@ fastapi_event_loop: Optional[asyncio.AbstractEventLoop] = None
 def _on_usb_device_update(dev_dict: dict):
     dev_id = dev_dict.get("id")
     if dev_id:
-        registered_devices[dev_id] = dev_dict
+        clean_id = str(dev_id).strip().upper()
+        prev_online = bool(registered_devices.get(clean_id, {}).get("online", False))
+        muted = bool(pin_muted_states.get(clean_id) or dev_dict.get("state") == "MIC MUTED")
+        dev_dict["muted"] = muted
+        if dev_dict.get("online") and muted:
+            dev_dict["state"] = "MIC MUTED"
+        registered_devices[clean_id] = dev_dict
+        if not prev_online and dev_dict.get("online") and pin_muted_states.get(clean_id):
+            try:
+                usb_mgr.send_mute_command(True, device_id=clean_id)
+            except Exception as mute_err:
+                logger.warning(f"[USB] Failed to re-apply SL:MUTE on reconnect for {clean_id}: {mute_err}")
         global fastapi_event_loop
         if fastapi_event_loop and fastapi_event_loop.is_running():
             try:
@@ -534,6 +579,9 @@ def _on_usb_device_update(dev_dict: dict):
             logger.debug("[USB] Event loop not active; stored device_update in registered_devices")
 
 def _on_usb_audio_complete(device_id: str, pcm_bytes: bytes):
+    if is_pin_muted(device_id):
+        logger.info(f"[USB-MUTE] Ignoring completed USB audio from muted pin '{device_id}' ({len(pcm_bytes)} bytes).")
+        return
     global fastapi_event_loop
     if fastapi_event_loop and fastapi_event_loop.is_running():
         try:
@@ -547,14 +595,17 @@ def _on_usb_audio_complete(device_id: str, pcm_bytes: bytes):
         logger.error("[USB] Cannot dispatch completed audio: FastAPI main event loop is not running")
 
 
-async def handle_received_snapshot(device_id: str, jpeg_bytes: bytes, source: str = "USB") -> Optional[dict]:
+async def handle_received_snapshot(
+    device_id: str, jpeg_bytes: bytes, source: str = "USB", relayed_by: Optional[str] = None,
+) -> Optional[dict]:
     """Save an incoming JPEG snapshot, link it to the latest DANGER incident, and broadcast snapshot_ready."""
-    if not jpeg_bytes:
+    if not jpeg_bytes.startswith(b"\xff\xd8"):
         return None
 
     device_id = device_id.strip().upper()
     os.makedirs(SNAPSHOTS_RECORDINGS_DIR, exist_ok=True)
-    snap_id = f"snap_{device_id}_{int(time.time())}.jpg"
+    safe_device_id = re.sub(r"[^A-Z0-9_-]", "_", device_id)[:60]
+    snap_id = f"snap_{safe_device_id}_{time.time_ns()}.jpg"
     snap_path = os.path.join(SNAPSHOTS_RECORDINGS_DIR, snap_id)
     with open(snap_path, "wb") as snap_file:
         snap_file.write(jpeg_bytes)
@@ -627,6 +678,8 @@ async def handle_received_snapshot(device_id: str, jpeg_bytes: bytes, source: st
         "source": source,
         "timestamp": datetime.now().strftime("%H:%M:%S"),
     }
+    if relayed_by is not None:
+        payload["relayed_by"] = relayed_by
     await broadcast_to_ui(payload)
     print(f"[CAM] Successfully broadcast snapshot_ready to UI/Mobile: {snapshot_url} (local: {local_url})")
     return payload
@@ -761,6 +814,13 @@ def recalculate_pin_connection_state(pin_id: str, now_ts: Optional[float] = None
             dev["state"] = "STREAMING AUDIO (USB)"
         elif dev.get("state") in ("OFFLINE", None, "STANDBY"):
             dev["state"] = usb_mgr.vad_state or "VAD ARMED"
+        muted = is_pin_muted(pin_id)
+        dev["muted"] = muted
+        if dev.get("online"):
+            if muted:
+                dev["state"] = "MIC MUTED"
+            elif dev.get("state") == "MIC MUTED":
+                dev["state"] = "VAD ARMED"
         return dev
 
     # 1. Direct WebSocket presence
@@ -818,6 +878,14 @@ def recalculate_pin_connection_state(pin_id: str, now_ts: Optional[float] = None
         dev["relayed_by"] = None
         if dev.get("state") not in ("OFFLINE", "UNREGISTERED"):
             dev["state"] = "OFFLINE"
+
+    muted = is_pin_muted(pin_id)
+    dev["muted"] = muted
+    if dev.get("online"):
+        if muted:
+            dev["state"] = "MIC MUTED"
+        elif dev.get("state") == "MIC MUTED":
+            dev["state"] = "VAD ARMED"
 
     return dev
 
@@ -930,11 +998,90 @@ async def get_authorized_review_audio(
     if not secrets.compare_digest(provided_hash, entry.get("token_hash", "")):
         raise HTTPException(status_code=401, detail="Unauthorized review audio access")
 
-    wav_path = os.path.join(UNCERTAIN_REVIEW_AUDIO_DIR, os.path.basename(entry["wav_filename"]))
-    if not os.path.isfile(wav_path):
-        raise HTTPException(status_code=404, detail="Review audio file not found")
+    path = evidence_file(UNCERTAIN_REVIEW_AUDIO_DIR, entry["wav_filename"], ".wav")
+    return media_response(await asyncio.to_thread(masked_wav, path), "audio/wav", request)
 
-    return FileResponse(wav_path, media_type="audio/wav", filename=os.path.basename(wav_path))
+
+@app.api_route("/recordings/audio/{filename}", methods=["GET", "HEAD"])
+async def get_masked_audio(filename: str, request: Request):
+    path = evidence_file(AUDIO_RECORDINGS_DIR, filename, ".wav")
+    return media_response(await asyncio.to_thread(masked_wav, path), "audio/wav", request)
+
+
+@app.api_route("/recordings/snapshots/{filename}", methods=["GET", "HEAD"])
+async def get_masked_snapshot(filename: str, request: Request):
+    evidence_file(SNAPSHOTS_RECORDINGS_DIR, filename, ".jpg")
+    return media_response(MASKED_SNAPSHOT, "image/jpeg", request)
+
+
+def investigation_evidence(incident_id: str, kind: str, reference: object) -> tuple[Path, str, str]:
+    if not isinstance(reference, str) or not re.fullmatch(r"[A-Za-z0-9_-]{3,80}", reference):
+        raise HTTPException(400, "Enter an investigation reference using letters, numbers, hyphens or underscores")
+    incident = incident_store.get_incident(incident_id)
+    if incident is None:
+        raise HTTPException(404, "Incident not found")
+    if kind == "audio":
+        directory = UNCERTAIN_REVIEW_AUDIO_DIR if incident.get("audio_authorized") else AUDIO_RECORDINGS_DIR
+        return evidence_file(directory, incident.get("audio_file") or "", ".wav"), "audio/wav", reference
+    if kind == "snapshot":
+        return evidence_file(
+            SNAPSHOTS_RECORDINGS_DIR, incident.get("snapshot_file") or "", ".jpg"
+        ), "image/jpeg", reference
+    raise HTTPException(404, "Evidence type unavailable")
+
+
+@app.post("/api/incidents/{incident_id}/original-evidence/{kind}")
+async def get_original_evidence(incident_id: str, kind: str, request: Request, payload: dict):
+    require_local_operator(request, authority=True)
+    path, content_type, reference = investigation_evidence(incident_id, kind, payload.get("reference"))
+    original = await asyncio.to_thread(read_evidence, path)
+    incident_store.log_evidence_access(incident_id, kind, reference)
+    return media_response(original, content_type, request)
+
+
+@app.post("/api/incidents/{incident_id}/cloud-review")
+async def review_incident_with_cloud(incident_id: str, request: Request, payload: dict):
+    require_local_operator(request, authority=True)
+    key = os.getenv("OPENAI_API_KEY", "")
+    if os.getenv("SECURELINK_CLOUD_REVIEW") != "1" or not key:
+        raise HTTPException(503, "Cloud review is disabled on this backend")
+    if payload.get("approved_transfer") is not True:
+        raise HTTPException(400, "Confirm the approved transfer of original audio")
+    path, _, reference = investigation_evidence(incident_id, "audio", payload.get("reference"))
+    original = await asyncio.to_thread(read_evidence, path)
+    incident_store.log_evidence_access(incident_id, "cloud_review_requested", reference)
+    try:
+        result = await asyncio.wait_for(compare_incident(key, original), timeout=40)
+    except (httpx.HTTPError, ValueError, AttributeError, TypeError, TimeoutError):
+        raise HTTPException(502, "Cloud transcription unavailable. The local transcript is still available.") from None
+    return Response(json.dumps(result, ensure_ascii=False), media_type="application/json", headers=NO_CACHE)
+
+
+@app.post("/api/training-feedback")
+async def add_training_feedback(request: Request, payload: dict):
+    require_local_operator(request)
+    incident_id = payload.get("incident_id")
+    if incident_id is not None and (
+        not isinstance(incident_id, str) or incident_store.get_incident(incident_id) is None
+    ):
+        raise HTTPException(404, "Incident not found")
+    term_input, text_input, label = payload.get("term"), payload.get("text", ""), payload.get("label")
+    if not isinstance(term_input, str) or not isinstance(text_input, str) or payload.get("approved") is not True:
+        raise HTTPException(400, "Confirm the wording is accurate and approved for training")
+    term = " ".join(unicodedata.normalize("NFC", term_input).casefold().split())
+    sample = " ".join(unicodedata.normalize("NFC", text_input).split())
+    if not re.fullmatch(r"[^\W\d_]+(?:[-'’ ][^\W\d_]+)*", term) or len(term) > 48 or len(term.split()) > 4:
+        raise HTTPException(400, "Enter one to four words, up to 48 characters")
+    if sample or label is not None:
+        if type(label) is not int or label not in range(4) or not 3 <= len(sample.split()) or len(sample) > 320:
+            raise HTTPException(400, "Enter a labeled sample of at least three words and at most 320 characters")
+        if not re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", sample.casefold()):
+            raise HTTPException(400, "Include the marked term in the sample")
+    try:
+        incident_store.save_training_feedback(term, sample, label)
+    except ValueError as err:
+        raise HTTPException(409, str(err)) from None
+    return {"status": "saved", "term": term, "context_sample_added": label is not None}
 
 
 @app.get("/api/review/uncertain")
@@ -1685,7 +1832,7 @@ async def ui_websocket_endpoint(websocket: WebSocket):
             # Handle fleet configuration deployed from Flutter Configuration Tab
             try:
                 msg = json.loads(data)
-                ev_type = msg.get("event_type")
+                ev_type = msg.get("event_type") or msg.get("type")
                 if ev_type == "fleet_config":
                     print(f"[CFG] Received fleet configuration from dashboard: {msg}")
                     buf_sec = msg.get("buffer_duration", 4)
@@ -1721,6 +1868,11 @@ async def ui_websocket_endpoint(websocket: WebSocket):
                         "event_type": "harmful_only_update",
                         "enabled": harmful_words_only
                     })
+                elif ev_type == "set_pin_mute":
+                    await set_pin_mute_state(
+                        str(msg.get("pin_id") or ""),
+                        bool(msg.get("muted", False)),
+                    )
             except Exception as e:
                 print(f"[UI] Error processing message: {e}")
     except WebSocketDisconnect:
@@ -2087,6 +2239,7 @@ async def get_pin_status(device_id: str):
         "relay_online": dev.get("relay_online", False),
         "connection_source": dev.get("connection_source"),
         "state": dev.get("state", "OFFLINE" if is_paired else "UNREGISTERED"),
+        "muted": bool(dev.get("muted", False)),
         "battery": dev.get("battery", -1),
         "battery_mv": dev.get("batteryMv", -1),
         "rssi": dev.get("rssi", -60),
@@ -2108,6 +2261,7 @@ async def get_pin_diagnostics(device_id: str):
         "online": dev.get("online", False),
         "connection_source": dev.get("connection_source"),
         "state": dev.get("state"),
+        "muted": bool(dev.get("muted", False)),
         "battery": dev.get("battery", -1),
         "battery_mv": dev.get("batteryMv", -1),
         "rssi": dev.get("rssi", -60),
@@ -2115,6 +2269,82 @@ async def get_pin_diagnostics(device_id: str):
         "active_relays": list(active_ble_relays.get(clean_id, {}).keys()),
         "counters": telemetry_diagnostic_counters,
     }
+
+
+async def set_pin_mute_state(pin_id: str, muted: bool) -> dict:
+    """Update per-pin microphone mute state, relay CMD:MUTE/SL:MUTE to hardware, and broadcast updates."""
+    raw_id = str(pin_id or "").strip().upper()
+    muted_flag = bool(muted)
+    if raw_id and raw_id != "ALL":
+        targets = [raw_id]
+    else:
+        online_targets = [
+            pid for pid, info in list(registered_devices.items())
+            if isinstance(info, dict) and info.get("online")
+        ]
+        targets = online_targets or list(registered_devices.keys())
+
+    if not targets:
+        return {
+            "status": "ok",
+            "pin_id": raw_id or "NONE",
+            "muted": muted_flag,
+            "dispatched": 0,
+            "devices": [],
+        }
+
+    cmd_ws = "CMD:MUTE" if muted_flag else "CMD:UNMUTE"
+    dispatched = 0
+    updated_devices = []
+
+    for pid in targets:
+        pin_muted_states[pid] = muted_flag
+
+        if usb_mgr.is_authenticated and usb_mgr.device_id and str(usb_mgr.device_id).strip().upper() == pid:
+            if usb_mgr.send_mute_command(muted_flag, device_id=pid):
+                dispatched += 1
+
+        target_sockets = []
+        for ws, d_id in list(active_pins.items()):
+            if str(d_id).strip().upper() == pid and ws not in target_sockets:
+                target_sockets.append(ws)
+        primary_ws = pin_active_sockets.get(pid)
+        if primary_ws is not None and primary_ws not in target_sockets:
+            target_sockets.append(primary_ws)
+
+        for pin_ws in target_sockets:
+            try:
+                await pin_ws.send_text(cmd_ws)
+                dispatched += 1
+            except Exception as send_err:
+                print(f"[MUTE-ERR] Failed to relay '{cmd_ws}' to {pid}: {send_err}")
+
+        dev = recalculate_pin_connection_state(pid)
+        updated_devices.append(dev)
+        await broadcast_to_clients({"event_type": "device_update", "device": dev})
+        await broadcast_to_clients({
+            "event_type": "pin_mute_update",
+            "pin_id": pid,
+            "muted": muted_flag,
+            "device": dev,
+        })
+
+    print(f"[MUTE] Pin(s) {targets} mic muted={muted_flag} (relayed={dispatched})")
+    return {
+        "status": "ok",
+        "pin_id": raw_id or targets[0],
+        "muted": muted_flag,
+        "dispatched": dispatched,
+        "devices": updated_devices,
+    }
+
+
+@app.post("/api/pin/mute")
+async def set_pin_mute_api(payload: dict):
+    """REST fallback endpoint to mute or unmute a pin microphone."""
+    pin_id = str(payload.get("pin_id") or payload.get("device_id") or "")
+    muted = bool(payload.get("muted", False))
+    return await set_pin_mute_state(pin_id, muted)
 
 @app.get("/api/diagnostics")
 async def get_system_diagnostics():
@@ -2349,6 +2579,7 @@ async def mobile_websocket_endpoint(websocket: WebSocket):
         "server_ip": get_primary_ip(),
         "server_port": 8080,
         "harmful_words_only": harmful_words_only,
+        "pin_muted_states": dict(pin_muted_states),
         "devices": [recalculate_pin_connection_state(p) for p in list(registered_devices.keys())],
         "checkpoints": load_checkpoints(),
         "recent_incidents": persisted_recent if persisted_recent else list(recent_incidents),
@@ -2467,6 +2698,9 @@ async def mobile_websocket_endpoint(websocket: WebSocket):
                     cmd = str(msg.get("command", "")).strip()
                     if pin_id and cmd:
                         if cmd in ("STREAM_END", "STREAM_STOP"):
+                            if is_pin_muted(pin_id):
+                                relayed_audio_accumulators[pin_id] = bytearray()
+                                continue
                             acc = relayed_audio_accumulators.get(pin_id)
                             if acc and len(acc) >= 4800:
                                 final_pcm = bytes(acc)
@@ -2490,6 +2724,9 @@ async def mobile_websocket_endpoint(websocket: WebSocket):
                 # 4. BLE Relay: Raw PCM audio chunks
                 elif mtype == "ble_relay_audio":
                     pin_id = str(msg.get("pin_id", "")).strip().upper()
+                    if is_pin_muted(pin_id):
+                        relayed_audio_accumulators[pin_id] = bytearray()
+                        continue
                     b64_data = msg.get("pcm_base64", "")
                     if pin_id and b64_data:
                         raw_pcm = base64.b64decode(b64_data)
@@ -2512,29 +2749,15 @@ async def mobile_websocket_endpoint(websocket: WebSocket):
                     b64_jpeg = msg.get("jpeg_base64", "")
                     if pin_id and b64_jpeg:
                         jpeg_bytes = base64.b64decode(b64_jpeg)
-                        snap_id = f"snap_relayed_{pin_id}_{int(time.time())}.jpg"
-                        snap_path = os.path.join(SNAPSHOTS_RECORDINGS_DIR, snap_id)
-                        with open(snap_path, "wb") as sf:
-                            sf.write(jpeg_bytes)
-                        latest_incident_id = registered_devices.get(pin_id, {}).get("latest_incident_id", "")
-                        primary_ip = get_primary_ip()
-                        active_tunnel = get_active_tunnel_url()
-                        base_url = active_tunnel if active_tunnel else f"http://{primary_ip}:8080"
-                        snapshot_url = f"{base_url}/recordings/snapshots/{snap_id}"
-                        local_url = f"http://127.0.0.1:8080/recordings/snapshots/{snap_id}"
-                        lan_url = f"http://{primary_ip}:8080/recordings/snapshots/{snap_id}"
-                        await broadcast_to_ui({
-                            "event_type": "snapshot_ready",
-                            "device_id": pin_id,
-                            "incident_id": latest_incident_id,
-                            "snapshot_file": snap_id,
-                            "snapshot_url": snapshot_url,
-                            "local_url": local_url,
-                            "lan_url": lan_url,
-                            "source": "MOBILE_BLE_RELAY",
-                            "relayed_by": device_id,
-                            "timestamp": datetime.now().strftime("%H:%M:%S")
-                        })
+                        await handle_received_snapshot(
+                            pin_id, jpeg_bytes, source="MOBILE_BLE_RELAY", relayed_by=device_id,
+                        )
+
+                elif mtype == "set_pin_mute":
+                    await set_pin_mute_state(
+                        str(msg.get("pin_id") or ""),
+                        bool(msg.get("muted", False)),
+                    )
 
                 # 6. Dashboard commands
                 elif mtype in ("TRIGGER:DANGER", "CMD:CAPTURE_SNAPSHOT"):
@@ -2961,6 +3184,13 @@ def process_audio_buffer(
         "word_timestamps": False,
         "vad_parameters": dict(threshold=0.25, min_speech_duration_ms=150, speech_pad_ms=350),
     }
+    if os.getenv("SECURELINK_USE_REVIEWED_HOTWORDS") == "1":
+        try:
+            hotwords = incident_store.transcription_hotwords()
+            if hotwords:
+                transcribe_kwargs["hotwords"] = ", ".join(hotwords)
+        except Exception:
+            logging.getLogger(__name__).warning("Training vocabulary unavailable for transcription")
 
     if capture is not None:
         capture.snapshot("whisper_input", audio_float)
@@ -3297,6 +3527,13 @@ async def handle_completed_audio(
     relayed_by: Optional[str] = None
 ):
     """Processes accumulated speech audio buffer, runs Faster-Whisper + BERT, and updates UI."""
+    if is_pin_muted(device_id):
+        print(f"[AUDIO-MUTE] Ignoring audio from muted pin '{device_id}' ({len(pcm_bytes)} bytes, source={source}).")
+        if device_id in registered_devices:
+            registered_devices[device_id]["muted"] = True
+            if registered_devices[device_id].get("online"):
+                registered_devices[device_id]["state"] = "MIC MUTED"
+        return
     if len(pcm_bytes) < 4800: # Less than 150ms
         if source == "USB" and usb_audio_diagnostics.enabled:
             capture = usb_audio_diagnostics.begin(pcm_bytes)
@@ -3645,233 +3882,292 @@ async def pin_websocket_endpoint(websocket: WebSocket):
     
     # Authenticate device using cryptographically registered token
     device_token = websocket.query_params.get("token") or websocket.headers.get("x-device-token") or websocket.headers.get("X-Device-Token")
-    now = time.time()
-    is_authenticated = False
-    is_pending_promotion = False
-    pending_info = None
+    client_ip = (
+        websocket.headers.get("cf-connecting-ip")
+        or websocket.headers.get("x-forwarded-for")
+        or (websocket.client.host if websocket.client else "unknown")
+    )
+    print(f"[WS-PIN] Accepted socket for '{device_id}' from {client_ip} (token_supplied={'yes' if device_token else 'no'}).")
 
-    async with pin_registration_lock:
-        cleanup_expired_pending_registrations()
-        if device_id in pending_registrations:
-            pending_entry = pending_registrations[device_id]
-            expected_hash = pending_entry.get("token_hash", "")
-            if device_token and secrets.compare_digest(expected_hash, hash_device_token(device_token)):
-                is_authenticated = True
-                is_pending_promotion = True
-                pending_info = pending_entry
-        elif verify_device_token(device_id, device_token or ""):
-            is_authenticated = True
-
-    if not is_authenticated:
-        # Prompt device with an auth challenge so it knows to transmit its token frame if query/headers were stripped
-        try:
-            await websocket.send_text(json.dumps({
-                "type": "auth_challenge",
-                "device_id": device_id,
-                "message": "Authentication required. Please send auth frame with token."
-            }))
-        except Exception:
-            pass
-
-        # Allow up to 10.0 seconds and process incoming frames (ignoring early PINGs)
-        t_auth_deadline = time.time() + 10.0
-        while time.time() < t_auth_deadline and not is_authenticated:
-            try:
-                remaining = max(0.5, t_auth_deadline - time.time())
-                auth_msg = await asyncio.wait_for(websocket.receive(), timeout=remaining)
-                if auth_msg.get("type") == "websocket.disconnect":
-                    return
-                auth_raw = auth_msg.get("text")
-                if not auth_raw:
-                    continue
-                # If device transmitted a heartbeat PING before auth frame, tolerate and continue waiting
-                if auth_raw.startswith("PING"):
-                    continue
-                try:
-                    auth_json = json.loads(auth_raw)
-                    msg_type = auth_json.get("type", "")
-                    if msg_type == "auth":
-                        auth_tok = auth_json.get("token", "")
-                        auth_dev = auth_json.get("device_id", "").strip().upper()
-                        target_dev = auth_dev if auth_dev else device_id
-                        async with pin_registration_lock:
-                            cleanup_expired_pending_registrations()
-                            if target_dev in pending_registrations:
-                                expected_hash = pending_registrations[target_dev].get("token_hash", "")
-                                if secrets.compare_digest(expected_hash, hash_device_token(auth_tok)):
-                                    is_authenticated = True
-                                    is_pending_promotion = True
-                                    device_id = target_dev
-                                    pending_info = pending_registrations[target_dev]
-                                    break
-                            elif verify_device_token(target_dev, auth_tok):
-                                is_authenticated = True
-                                device_id = target_dev
-                                break
-                    elif msg_type == "pair" or "pairing_code" in auth_json:
-                        pcode = str(auth_json.get("pairing_code", "")).strip().replace(" ", "").replace("-", "")
-                        now = time.time()
-                        code_info = active_pairing_codes.get(pcode)
-                        if code_info and not code_info.get("used", False) and now <= code_info.get("expires_at", 0):
-                            code_info["used"] = True
-                            code_info["device_id"] = device_id
-                            save_active_pairing_codes()
-                            new_token = secrets.token_hex(32)
-                            creds = load_device_credentials()
-                            creds[device_id] = {
-                                "token_hash": hash_device_token(new_token),
-                                "registered_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                                "fw_version": auth_json.get("firmware_version", "2.1"),
-                                "mac": auth_json.get("mac", ""),
-                                "pairing_code_used": pcode,
-                            }
-                            save_device_credentials(creds)
-                            dev_record = registered_devices.get(device_id, {})
-                            dev_record.update({
-                                "id": device_id,
-                                "online": True,
-                                "connection_source": "ESP32_DIRECT",
-                                "battery": dev_record.get("battery", 100),
-                                "state": "CONNECTED",
-                                "network": "Campus Wi-Fi",
-                                "lastSeen": "Just paired",
-                                "paired": True,
-                            })
-                            registered_devices[device_id] = dev_record
-                            await broadcast_to_ui({
-                                "event_type": "pin_registered",
-                                "device_id": device_id,
-                                "device": dev_record,
-                                "timestamp": datetime.now().strftime("%H:%M:%S")
-                            })
-                            is_authenticated = True
-                            await websocket.send_text(json.dumps({
-                                "type": "pairing_success",
-                                "status": "authenticated",
-                                "device_id": device_id,
-                                "device_token": new_token
-                            }))
-                            print(f"\n[WS-AUTH] Smart Pin '{device_id}' registered and paired live via WebSocket pairing handshake!")
-                            break
-                except Exception:
-                    pass
-            except (asyncio.TimeoutError, WebSocketDisconnect, RuntimeError):
-                break
-
-    if not is_authenticated:
-        client_ip = websocket.client.host if websocket.client else "unknown"
-        print(f"\n[WS-AUTH] Unauthorized connection rejected for '{device_id}' from {client_ip} (missing, unregistered, or invalid device token).")
-        try:
-            await websocket.send_text(json.dumps({
-                "type": "auth_error",
-                "code": "ERR_AUTH_FAILED",
-                "state": PinRegistrationState.AUTHENTICATION_FAILED,
-                "message": "Unauthorized or expired device token"
-            }))
-            await websocket.close(code=4401, reason="Unauthorized device token")
-        except Exception:
-            pass
-        return
-
-    # If this was promoted from pending registration, atomically promote now!
-    if is_pending_promotion:
-        async with pin_registration_lock:
-            pending_entry = pending_registrations.pop(device_id, pending_info)
-            if pending_entry:
-                creds = load_device_credentials()
-                pcode = pending_entry.get("pairing_code", "")
-                creds[device_id] = {
-                    "token_hash": pending_entry["token_hash"],
-                    "registered_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "fw_version": pending_entry.get("fw_version", "2.1"),
-                    "mac": pending_entry.get("mac", ""),
-                    "pairing_code_used": pcode,
-                }
-                save_device_credentials(creds)
-
-                if pcode and pcode in active_pairing_codes:
-                    active_pairing_codes[pcode]["paired"] = True
-                    active_pairing_codes[pcode]["device_id"] = device_id
-                    save_active_pairing_codes()
-
-                dev_record = registered_devices.get(device_id, {})
-                dev_record.update({
-                    "id": device_id,
-                    "online": True,
-                    "connection_source": "ESP32_DIRECT",
-                    "battery": dev_record.get("battery", 100),
-                    "state": "VAD ARMED",
-                    "network": "Campus Wi-Fi",
-                    "lastSeen": "Just paired & authenticated",
-                    "cpuMhz": 160,
-                    "rssi": -60,
-                    "estRuntime": "--",
-                    "paired": True,
-                    "mac": pending_entry.get("mac", ""),
-                    "fwVersion": pending_entry.get("fw_version", "2.1"),
-                })
-                registered_devices[device_id] = dev_record
-
-                print(f"\n[PAIRING-PROMOTED] Smart Pin '{device_id}' PROMOTED to PAIRED! Verified via physical WebSocket.")
-
-                # Broadcast real-time registration event to Dashboard & Mobile Companions
-                await broadcast_to_ui({
-                    "event_type": "pin_registered",
-                    "device_id": device_id,
-                    "mac": dev_record.get("mac", ""),
-                    "fw_version": dev_record.get("fwVersion", "2.1"),
-                    "device": dev_record,
-                    "timestamp": datetime.now().strftime("%H:%M:%S")
-                })
-
-    # Register into active_pins ONLY after authentication succeeds!
-    old_ws = pin_active_sockets.get(device_id)
-    if old_ws and old_ws != websocket:
-        print(f"[WS] Superseding existing socket for '{device_id}' with newer authenticated connection.")
-        try:
-            active_pins.pop(old_ws, None)
-            await old_ws.close(code=1000, reason="Superseded by newer connection")
-        except Exception:
-            pass
-    pin_active_sockets[device_id] = websocket
-    active_pins[websocket] = device_id
+    socket_registered = False
     audio_accumulator = bytearray()
-    last_audio_chunk_time = time.time()
-    next_expected_snapshot = False
-
-    # Audio rate limiting per device (400 KB/s allows pre-roll drain bursts & LittleFS uploads without dropping audio)
-    MAX_BYTES_PER_SECOND = 400000
-    rate_window_start = time.time()
-    bytes_in_window = 0
-
-    # Streaming audio chunking: Process 4-second blocks with 1-second overlap
-    # Minimizes continuous-speech alert latency and avoids mid-word truncations
-    CHUNK_LIMIT_BYTES = 128000 # 4.0s @ 16kHz 16-bit mono
-    OVERLAP_BYTES = 32000      # 1.0s overlap
     wifi_stream_start_ts: Optional[float] = None
 
-    async def _dispatch_wifi_audio(pcm_payload: bytes, trigger_label: str, started_ts: Optional[float]):
-        t_dispatch = time.monotonic()
-        stream_elapsed = (t_dispatch - started_ts) if started_ts is not None else 0.0
-        print(
-            f"[WIFI-LATENCY] {device_id} {trigger_label} dispatching {len(pcm_payload)} bytes "
-            f"(stream={stream_elapsed:.2f}s)"
-        )
-        try:
-            await handle_completed_audio(device_id, pcm_payload, websocket)
-        except Exception as audio_err:
-            print(f"[WS-AUDIO-ERR] {device_id} ({trigger_label}) inference failed: {audio_err}")
-            traceback.print_exc()
-            return
-        t_done = time.monotonic()
-        handle_dur = t_done - t_dispatch
-        e2e_dur = (t_done - started_ts) if started_ts is not None else handle_dur
-        print(
-            f"[WIFI-LATENCY] {device_id} handle_completed_audio done "
-            f"({trigger_label}: infer_total={handle_dur:.2f}s, e2e={e2e_dur:.2f}s)"
-        )
-
     try:
+        now = time.time()
+        is_authenticated = False
+        is_pending_promotion = False
+        pending_info = None
+        auth_failure_reason = "OK"
+
+        async with pin_registration_lock:
+            cleanup_expired_pending_registrations()
+            if device_id in pending_registrations:
+                pending_entry = pending_registrations[device_id]
+                expected_hash = pending_entry.get("token_hash", "")
+                if device_token and secrets.compare_digest(expected_hash, hash_device_token(device_token)):
+                    is_authenticated = True
+                    is_pending_promotion = True
+                    pending_info = pending_entry
+                else:
+                    auth_failure_reason = "PENDING_TOKEN_MISMATCH" if device_token else "MISSING_TOKEN"
+            elif verify_device_token(device_id, device_token or ""):
+                is_authenticated = True
+            else:
+                auth_failure_reason = diagnose_device_token_failure(device_id, device_token or "")
+
+        if not is_authenticated:
+            print(
+                f"[WS-AUTH] Handshake auth pending for '{device_id}' from {client_ip} "
+                f"(reason={auth_failure_reason}); sending auth_challenge."
+            )
+            # Prompt device with an auth challenge so it knows to transmit its token frame if query/headers were stripped
+            try:
+                await websocket.send_text(json.dumps({
+                    "type": "auth_challenge",
+                    "device_id": device_id,
+                    "message": "Authentication required. Please send auth frame with token."
+                }))
+            except Exception as challenge_err:
+                print(f"[WS-AUTH] Failed sending auth_challenge to '{device_id}' from {client_ip}: {challenge_err}")
+
+            # Allow up to 10.0 seconds and process incoming frames (ignoring early PINGs)
+            t_auth_deadline = time.time() + 10.0
+            while time.time() < t_auth_deadline and not is_authenticated:
+                try:
+                    remaining = max(0.5, t_auth_deadline - time.time())
+                    auth_msg = await asyncio.wait_for(websocket.receive(), timeout=remaining)
+                    if auth_msg.get("type") == "websocket.disconnect":
+                        close_code = auth_msg.get("code")
+                        close_reason = auth_msg.get("reason", "")
+                        print(
+                            f"[WS-AUTH] Client '{device_id}' from {client_ip} closed socket during auth challenge "
+                            f"(code={close_code}, reason={close_reason!r}, last_auth_reason={auth_failure_reason})."
+                        )
+                        return
+                    auth_raw = auth_msg.get("text")
+                    if not auth_raw:
+                        continue
+                    # If device transmitted a heartbeat PING before auth frame, tolerate and continue waiting
+                    if auth_raw.startswith("PING"):
+                        continue
+                    try:
+                        auth_json = json.loads(auth_raw)
+                        msg_type = auth_json.get("type", "")
+                        if msg_type == "auth":
+                            auth_tok = auth_json.get("token", "")
+                            auth_dev = auth_json.get("device_id", "").strip().upper()
+                            target_dev = auth_dev if auth_dev else device_id
+                            async with pin_registration_lock:
+                                cleanup_expired_pending_registrations()
+                                if target_dev in pending_registrations:
+                                    expected_hash = pending_registrations[target_dev].get("token_hash", "")
+                                    if secrets.compare_digest(expected_hash, hash_device_token(auth_tok)):
+                                        is_authenticated = True
+                                        is_pending_promotion = True
+                                        device_id = target_dev
+                                        pending_info = pending_registrations[target_dev]
+                                        break
+                                    auth_failure_reason = "PENDING_TOKEN_MISMATCH" if auth_tok else "MISSING_TOKEN"
+                                elif verify_device_token(target_dev, auth_tok):
+                                    is_authenticated = True
+                                    device_id = target_dev
+                                    break
+                                else:
+                                    auth_failure_reason = diagnose_device_token_failure(target_dev, auth_tok)
+                            print(
+                                f"[WS-AUTH] Auth frame rejected for '{target_dev}' from {client_ip} "
+                                f"(reason={auth_failure_reason})."
+                            )
+                        elif msg_type == "pair" or "pairing_code" in auth_json:
+                            pcode = str(auth_json.get("pairing_code", "")).strip().replace(" ", "").replace("-", "")
+                            now = time.time()
+                            code_info = active_pairing_codes.get(pcode)
+                            if code_info and not code_info.get("used", False) and now <= code_info.get("expires_at", 0):
+                                code_info["used"] = True
+                                code_info["device_id"] = device_id
+                                save_active_pairing_codes()
+                                new_token = secrets.token_hex(32)
+                                creds = load_device_credentials()
+                                creds[device_id] = {
+                                    "token_hash": hash_device_token(new_token),
+                                    "registered_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                    "fw_version": auth_json.get("firmware_version", "2.1"),
+                                    "mac": auth_json.get("mac", ""),
+                                    "pairing_code_used": pcode,
+                                }
+                                save_device_credentials(creds)
+                                dev_record = registered_devices.get(device_id, {})
+                                dev_record.update({
+                                    "id": device_id,
+                                    "online": True,
+                                    "connection_source": "ESP32_DIRECT",
+                                    "battery": dev_record.get("battery", 100),
+                                    "state": "CONNECTED",
+                                    "network": "Campus Wi-Fi",
+                                    "lastSeen": "Just paired",
+                                    "paired": True,
+                                })
+                                registered_devices[device_id] = dev_record
+                                await broadcast_to_ui({
+                                    "event_type": "pin_registered",
+                                    "device_id": device_id,
+                                    "device": dev_record,
+                                    "timestamp": datetime.now().strftime("%H:%M:%S")
+                                })
+                                is_authenticated = True
+                                await websocket.send_text(json.dumps({
+                                    "type": "pairing_success",
+                                    "status": "authenticated",
+                                    "device_id": device_id,
+                                    "device_token": new_token
+                                }))
+                                print(f"\n[WS-AUTH] Smart Pin '{device_id}' registered and paired live via WebSocket pairing handshake!")
+                                break
+                            else:
+                                auth_failure_reason = "INVALID_OR_EXPIRED_PAIRING_CODE"
+                                print(
+                                    f"[WS-AUTH] Pairing frame rejected for '{device_id}' from {client_ip} "
+                                    f"(reason={auth_failure_reason})."
+                                )
+                    except Exception as parse_err:
+                        print(f"[WS-AUTH] Invalid JSON auth frame from '{device_id}' ({client_ip}): {parse_err}")
+                except asyncio.TimeoutError:
+                    print(
+                        f"[WS-AUTH] Auth challenge timed out for '{device_id}' from {client_ip} "
+                        f"(reason={auth_failure_reason})."
+                    )
+                    break
+                except WebSocketDisconnect as e:
+                    print(
+                        f"[WS-AUTH] WebSocketDisconnect during auth for '{device_id}' from {client_ip}: "
+                        f"code={e.code}, reason={getattr(e, 'reason', '')!r}, last_auth_reason={auth_failure_reason}"
+                    )
+                    return
+                except Exception as auth_loop_err:
+                    print(
+                        f"[WS-AUTH] Error reading auth frame from '{device_id}' ({client_ip}): "
+                        f"{type(auth_loop_err).__name__}: {auth_loop_err}"
+                    )
+                    break
+
+        if not is_authenticated:
+            print(
+                f"\n[WS-AUTH] Unauthorized connection rejected for '{device_id}' from {client_ip} "
+                f"(reason={auth_failure_reason}, closing with code=4401)."
+            )
+            try:
+                await websocket.send_text(json.dumps({
+                    "type": "auth_error",
+                    "code": "ERR_AUTH_FAILED",
+                    "reason": auth_failure_reason,
+                    "state": PinRegistrationState.AUTHENTICATION_FAILED,
+                    "message": "Unauthorized or expired device token"
+                }))
+                await websocket.close(code=4401, reason=f"Unauthorized: {auth_failure_reason}")
+            except Exception as close_err:
+                print(f"[WS-AUTH] Error closing unauthorized socket for '{device_id}': {close_err}")
+            return
+
+        # If this was promoted from pending registration, atomically promote now!
+        if is_pending_promotion:
+            async with pin_registration_lock:
+                pending_entry = pending_registrations.pop(device_id, pending_info)
+                if pending_entry:
+                    creds = load_device_credentials()
+                    pcode = pending_entry.get("pairing_code", "")
+                    creds[device_id] = {
+                        "token_hash": pending_entry["token_hash"],
+                        "registered_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        "fw_version": pending_entry.get("fw_version", "2.1"),
+                        "mac": pending_entry.get("mac", ""),
+                        "pairing_code_used": pcode,
+                    }
+                    save_device_credentials(creds)
+
+                    if pcode and pcode in active_pairing_codes:
+                        active_pairing_codes[pcode]["paired"] = True
+                        active_pairing_codes[pcode]["device_id"] = device_id
+                        save_active_pairing_codes()
+
+                    dev_record = registered_devices.get(device_id, {})
+                    dev_record.update({
+                        "id": device_id,
+                        "online": True,
+                        "connection_source": "ESP32_DIRECT",
+                        "battery": dev_record.get("battery", 100),
+                        "state": "VAD ARMED",
+                        "network": "Campus Wi-Fi",
+                        "lastSeen": "Just paired & authenticated",
+                        "cpuMhz": 160,
+                        "rssi": -60,
+                        "estRuntime": "--",
+                        "paired": True,
+                        "mac": pending_entry.get("mac", ""),
+                        "fwVersion": pending_entry.get("fw_version", "2.1"),
+                    })
+                    registered_devices[device_id] = dev_record
+
+                    print(f"\n[PAIRING-PROMOTED] Smart Pin '{device_id}' PROMOTED to PAIRED! Verified via physical WebSocket.")
+
+                    # Broadcast real-time registration event to Dashboard & Mobile Companions
+                    await broadcast_to_ui({
+                        "event_type": "pin_registered",
+                        "device_id": device_id,
+                        "mac": dev_record.get("mac", ""),
+                        "fw_version": dev_record.get("fwVersion", "2.1"),
+                        "device": dev_record,
+                        "timestamp": datetime.now().strftime("%H:%M:%S")
+                    })
+
+        # Register into active_pins ONLY after authentication succeeds!
+        old_ws = pin_active_sockets.get(device_id)
+        if old_ws and old_ws != websocket:
+            print(f"[WS] Superseding existing socket for '{device_id}' with newer authenticated connection.")
+            try:
+                active_pins.pop(old_ws, None)
+                await old_ws.close(code=1000, reason="Superseded by newer connection")
+            except Exception:
+                pass
+        pin_active_sockets[device_id] = websocket
+        active_pins[websocket] = device_id
+        socket_registered = True
+        audio_accumulator = bytearray()
+        last_audio_chunk_time = time.time()
+        next_expected_snapshot = False
+
+        # Audio rate limiting per device (400 KB/s allows pre-roll drain bursts & LittleFS uploads without dropping audio)
+        MAX_BYTES_PER_SECOND = 400000
+        rate_window_start = time.time()
+        bytes_in_window = 0
+
+        # Streaming audio chunking: Process 4-second blocks with 1-second overlap
+        # Minimizes continuous-speech alert latency and avoids mid-word truncations
+        CHUNK_LIMIT_BYTES = 128000 # 4.0s @ 16kHz 16-bit mono
+        OVERLAP_BYTES = 32000      # 1.0s overlap
+        wifi_stream_start_ts = None
+
+        async def _dispatch_wifi_audio(pcm_payload: bytes, trigger_label: str, started_ts: Optional[float]):
+            t_dispatch = time.monotonic()
+            stream_elapsed = (t_dispatch - started_ts) if started_ts is not None else 0.0
+            print(
+                f"[WIFI-LATENCY] {device_id} {trigger_label} dispatching {len(pcm_payload)} bytes "
+                f"(stream={stream_elapsed:.2f}s)"
+            )
+            try:
+                await handle_completed_audio(device_id, pcm_payload, websocket)
+            except Exception as audio_err:
+                print(f"[WS-AUDIO-ERR] {device_id} ({trigger_label}) inference failed: {audio_err}")
+                traceback.print_exc()
+                return
+            t_done = time.monotonic()
+            handle_dur = t_done - t_dispatch
+            e2e_dur = (t_done - started_ts) if started_ts is not None else handle_dur
+            print(
+                f"[WIFI-LATENCY] {device_id} handle_completed_audio done "
+                f"({trigger_label}: infer_total={handle_dur:.2f}s, e2e={e2e_dur:.2f}s)"
+            )
+
         print(f"[WS-AUTH] Smart Pin '{device_id}' authenticated successfully.")
         try:
             await websocket.send_text(json.dumps({
@@ -3880,8 +4176,8 @@ async def pin_websocket_endpoint(websocket: WebSocket):
                 "device_id": device_id,
                 "state": PinRegistrationState.PAIRED
             }))
-        except Exception:
-            pass
+        except Exception as auth_ok_err:
+            print(f"[WS-AUTH] Failed sending auth_ok to {device_id}: {auth_ok_err}")
 
         pending_cfg = None
         if device_id in pending_wifi_configs:
@@ -3921,27 +4217,52 @@ async def pin_websocket_endpoint(websocket: WebSocket):
             "paired": True,
         }
         recalculate_pin_connection_state(device_id)
+        if pin_muted_states.get(device_id):
+            try:
+                await websocket.send_text("CMD:MUTE")
+                print(f"[WS-MUTE] Re-applied CMD:MUTE to reconnected pin {device_id}.")
+            except Exception as mute_err:
+                print(f"[WS-MUTE-ERR] Failed to re-apply CMD:MUTE to {device_id}: {mute_err}")
 
         await broadcast_to_clients({"event_type": "device_update", "device": registered_devices[device_id]})
-        print(f"\n[WS] {device_id} Connected! Audio stream established.")
+        print(f"\n[WS-PIN] {device_id} connected and authenticated from {client_ip}. Audio stream established.")
 
         while True:
             try:
-                # 30-second timeout: With the ESP32 sending keepalive pings every 3.0s,
-                # this gives a generous 10-retry safety buffer against transient Wi-Fi drops!
-                message = await asyncio.wait_for(websocket.receive(), timeout=30.0)
+                # 35-second timeout: generous campus Wi-Fi buffer above ESP32 3s keepalive & 15s WS ping
+                message = await asyncio.wait_for(websocket.receive(), timeout=35.0)
             except asyncio.TimeoutError:
-                print(f"\n[WS] {device_id} heartbeat timed out (no data for 30s, pin disconnected or unpowered).")
+                print(f"\n[WS-PIN] {device_id} heartbeat timed out (no data for 35s, pin disconnected or unpowered).")
                 break
-            except (WebSocketDisconnect, RuntimeError, OSError):
-                print(f"\n[WS] {device_id} disconnected.")
+            except WebSocketDisconnect as e:
+                print(f"\n[WS-PIN] {device_id} disconnected (code={e.code}, reason={getattr(e, 'reason', '')!r}).")
+                break
+            except (RuntimeError, OSError) as sock_err:
+                print(f"\n[WS-PIN] {device_id} socket closed ({type(sock_err).__name__}: {sock_err}).")
                 break
             except Exception as wsock_err:
-                print(f"\n[WS] {device_id} stream ended: {wsock_err}")
+                print(f"\n[WS-PIN] {device_id} stream ended ({type(wsock_err).__name__}: {wsock_err}).")
+                traceback.print_exc()
+                break
+
+            if message.get("type") == "websocket.disconnect":
+                print(
+                    f"\n[WS-PIN] {device_id} disconnected "
+                    f"(code={message.get('code')}, reason={message.get('reason', '')!r})."
+                )
                 break
 
             if "text" in message:
                 text_msg = message["text"]
+                if text_msg in ("OK:MIC_MUTED", "OK:MIC_UNMUTED"):
+                    firmware_muted = text_msg == "OK:MIC_MUTED"
+                    registered_devices[device_id]["firmware_muted"] = firmware_muted
+                    if firmware_muted:
+                        audio_accumulator.clear()
+                        wifi_stream_start_ts = None
+                    dev_record = recalculate_pin_connection_state(device_id)
+                    await broadcast_to_clients({"event_type": "device_update", "device": dev_record})
+                    continue
                 if text_msg.startswith("PING:"):
                     telemetry_diagnostic_counters["direct_pings_received"] += 1
                     # Standby keep-alive ping from ESP32: PING:<rssi>[:<battery_pct>[:<battery_mv>]]
@@ -3973,6 +4294,11 @@ async def pin_websocket_endpoint(websocket: WebSocket):
                             registered_devices[device_id]["batteryMv"] = batt_mv if batt_mv >= 2500 else -1
                         except Exception:
                             pass
+                    if len(parts) >= 5 and parts[4] in ("0", "1"):
+                        registered_devices[device_id]["firmware_muted"] = parts[4] == "1"
+                        if parts[4] == "1":
+                            audio_accumulator.clear()
+                            wifi_stream_start_ts = None
                     now_str = datetime.now().strftime("%H:%M:%S")
                     registered_devices[device_id]["last_direct_seen"] = now_str
                     if registered_devices[device_id].get("state") not in ("STREAMING AUDIO", "ANALYZING SPEECH"):
@@ -3986,12 +4312,20 @@ async def pin_websocket_endpoint(websocket: WebSocket):
                         pass
                     continue
                 elif text_msg == "STREAM_START":
+                    if is_pin_muted(device_id):
+                        audio_accumulator.clear()
+                        wifi_stream_start_ts = None
+                        continue
                     # Reset accumulator so live speech never mixes with a preempted archive upload or stale bytes
                     wifi_stream_start_ts = time.monotonic()
                     audio_accumulator.clear()
                     last_audio_chunk_time = time.time()
                     print(f"[WIFI-LATENCY] {device_id} STREAM_START received")
                 elif text_msg in ("STREAM_END", "STREAM_STOP"):
+                    if is_pin_muted(device_id):
+                        audio_accumulator.clear()
+                        wifi_stream_start_ts = None
+                        continue
                     print(f"\n[STREAM] {device_id} completed speech stream ({len(audio_accumulator)} bytes).")
                     if len(audio_accumulator) >= 4800:
                         final_pcm = bytes(audio_accumulator)
@@ -4011,11 +4345,19 @@ async def pin_websocket_endpoint(websocket: WebSocket):
                     print(f"\n[CAM] Incoming camera frame snapshot from {device_id}...")
                     next_expected_snapshot = True
                 elif "ARCHIVE_START" in text_msg:
+                    if is_pin_muted(device_id):
+                        wifi_stream_start_ts = None
+                        audio_accumulator.clear()
+                        continue
                     print(f"\n[SYS] {device_id} syncing stored offline incident from LittleFS.")
                     # Clear accumulator before receiving offline archive to avoid mixing with previous audio
                     wifi_stream_start_ts = None
                     audio_accumulator.clear()
                 elif "ARCHIVE_END" in text_msg:
+                    if is_pin_muted(device_id):
+                        audio_accumulator.clear()
+                        wifi_stream_start_ts = None
+                        continue
                     print(f"\n[SYS] {device_id} offline incident sync complete ({len(audio_accumulator)} bytes).")
                     if len(audio_accumulator) >= 4800:
                         final_pcm = bytes(audio_accumulator)
@@ -4052,6 +4394,10 @@ async def pin_websocket_endpoint(websocket: WebSocket):
                     continue
 
                 # Normal 16kHz PCM audio stream
+                if is_pin_muted(device_id):
+                    audio_accumulator.clear()
+                    wifi_stream_start_ts = None
+                    continue
                 if len(binary_data) % 2 != 0:
                     print(f"[WS-WARN] {device_id} received odd-length binary PCM frame ({len(binary_data)} bytes); truncating 1 byte to preserve int16 alignment.")
                     binary_data = binary_data[:-1]
@@ -4079,37 +4425,43 @@ async def pin_websocket_endpoint(websocket: WebSocket):
                     # Dispatch inference asynchronously so live socket reading never blocks
                     asyncio.create_task(_dispatch_wifi_audio(pcm_chunk, "CHUNK_FLUSH", started_ts))
 
-    except (WebSocketDisconnect, RuntimeError, OSError):
-        print(f"\n[WS] {device_id} Disconnected.")
+    except WebSocketDisconnect as e:
+        print(f"\n[WS-PIN] {device_id} WebSocketDisconnect (code={e.code}, reason={getattr(e, 'reason', '')!r}).")
+    except (RuntimeError, OSError) as e:
+        print(f"\n[WS-PIN] {device_id} transport closed ({type(e).__name__}: {e}).")
     except Exception as ws_err:
         print(f"\n[WS-ERR] Unexpected exception on Wi-Fi socket for {device_id}: {ws_err}")
         traceback.print_exc()
     finally:
-        # Remove socket tracking first so stale ESP32_DIRECT sockets never linger
-        active_pins.pop(websocket, None)
-        if pin_active_sockets.get(device_id) == websocket:
-            del pin_active_sockets[device_id]
+        if socket_registered:
+            # Remove socket tracking first so stale ESP32_DIRECT sockets never linger
+            active_pins.pop(websocket, None)
+            if pin_active_sockets.get(device_id) == websocket:
+                del pin_active_sockets[device_id]
 
-        # Process any remaining audio in accumulator before closing
-        if len(audio_accumulator) >= 4800:
-            final_pcm = bytes(audio_accumulator)
-            audio_accumulator.clear()
-            started_ts = wifi_stream_start_ts
-            wifi_stream_start_ts = None
-            asyncio.create_task(_dispatch_wifi_audio(final_pcm, "DISCONNECT_FLUSH", started_ts))
-
-        try:
-            dev = recalculate_pin_connection_state(device_id)
-            now_str = datetime.now().strftime("%H:%M:%S")
-            if not dev.get("online"):
-                dev["lastSeen"] = f"Disconnected at {now_str}"
-                print(f"[WS] {device_id} marked OFFLINE on dashboard.")
+            # Process any remaining audio in accumulator before closing
+            if len(audio_accumulator) >= 4800 and not is_pin_muted(device_id):
+                final_pcm = bytes(audio_accumulator)
+                audio_accumulator.clear()
+                started_ts = wifi_stream_start_ts
+                wifi_stream_start_ts = None
+                asyncio.create_task(_dispatch_wifi_audio(final_pcm, "DISCONNECT_FLUSH", started_ts))
             else:
-                dev["lastSeen"] = f"Active via {dev.get('connection_source')} at {now_str}"
-                print(f"[WS] {device_id} direct Wi-Fi socket closed; maintaining ONLINE state via {dev.get('connection_source')} ({dev.get('relayed_by')}).")
-            await broadcast_to_clients({"event_type": "device_update", "device": dev})
-        except Exception as cleanup_err:
-            print(f"[WS-WARN] Cleanup broadcast failed for {device_id}: {cleanup_err}")
+                audio_accumulator.clear()
+                wifi_stream_start_ts = None
+
+            try:
+                dev = recalculate_pin_connection_state(device_id)
+                now_str = datetime.now().strftime("%H:%M:%S")
+                if not dev.get("online"):
+                    dev["lastSeen"] = f"Disconnected at {now_str}"
+                    print(f"[WS] {device_id} marked OFFLINE on dashboard.")
+                else:
+                    dev["lastSeen"] = f"Active via {dev.get('connection_source')} at {now_str}"
+                    print(f"[WS] {device_id} direct Wi-Fi socket closed; maintaining ONLINE state via {dev.get('connection_source')} ({dev.get('relayed_by')}).")
+                await broadcast_to_clients({"event_type": "device_update", "device": dev})
+            except Exception as cleanup_err:
+                print(f"[WS-WARN] Cleanup broadcast failed for {device_id}: {cleanup_err}")
 
 if __name__ == "__main__":
     print("=======================================================")
@@ -4123,6 +4475,7 @@ if __name__ == "__main__":
         ws_ping_interval=None,
         ws_ping_timeout=None,
         timeout_graceful_shutdown=2,
+        proxy_headers=False,
     )
     uvicorn_server = uvicorn.Server(_config)
     uvicorn_server.run()

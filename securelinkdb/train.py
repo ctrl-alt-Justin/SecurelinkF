@@ -13,7 +13,9 @@ Clean, reproducible, CLI-runnable training pipeline supporting:
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import os
+import sqlite3
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 
@@ -33,6 +35,7 @@ from transformers import (
 )
 
 NUM_LABELS = 4
+DEFAULT_TRAINING_CSV = Path(__file__).with_name("dataset_v4_train.csv")
 ID2LABEL: Dict[int, str] = {0: "LABEL_0", 1: "LABEL_1", 2: "LABEL_2", 3: "LABEL_3"}
 LABEL2ID: Dict[str, int] = {v: k for k, v in ID2LABEL.items()}
 
@@ -41,6 +44,7 @@ def load_and_prepare_dataset(
     csv_path: str | Path,
     val_size: float = 0.2,
     seed: int = 42,
+    feedback_db: str | Path | None = None,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
     Load a training CSV (`text`, `label`), drop invalid rows, deduplicate exact
@@ -80,6 +84,15 @@ def load_and_prepare_dataset(
         stratify=df["label"],
         random_state=int(seed),
     )
+    if feedback_db is not None:
+        feedback_path = Path(feedback_db)
+        if not feedback_path.is_file():
+            raise FileNotFoundError(f"Feedback database not found: {feedback_path}")
+        with closing(sqlite3.connect(feedback_path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+            feedback = pd.read_sql_query("SELECT text, label FROM context_feedback ORDER BY text_key", conn)
+        base_keys = set(df["text"].map(lambda value: " ".join(value.casefold().split())))
+        feedback_keys = feedback["text"].map(lambda value: " ".join(value.casefold().split()))
+        train_df = pd.concat([train_df, feedback[~feedback_keys.isin(base_keys)]], ignore_index=True)
     return train_df.reset_index(drop=True), val_df.reset_index(drop=True)
 
 
@@ -162,7 +175,7 @@ class WeightedLossTrainer(Trainer):
 
 
 def train_classifier(
-    csv_path: str | Path = "dataset.csv",
+    csv_path: str | Path = DEFAULT_TRAINING_CSV,
     model_name: str = "jcblaise/roberta-tagalog-base",
     output_dir: str | Path = "./securelink_final_model",
     checkpoint_dir: str | Path = "./securelink_tagalogbert",
@@ -174,10 +187,13 @@ def train_classifier(
     max_length: int = 128,
     fp16: bool = True,
     dry_run: bool = False,
+    feedback_db: str | Path | None = None,
 ) -> Dict[str, Any]:
     """Run stratified split, balanced-weight fine-tuning, evaluation, and compatible checkpoint export."""
     set_seed(int(seed))
-    train_df, val_df = load_and_prepare_dataset(csv_path, val_size=val_size, seed=seed)
+    train_df, val_df = load_and_prepare_dataset(
+        csv_path, val_size=val_size, seed=seed, feedback_db=feedback_db,
+    )
     class_weights = compute_balanced_class_weights(train_df["label"].tolist(), num_labels=NUM_LABELS)
 
     train_dist = train_df["label"].value_counts().sort_index().to_dict()
@@ -263,7 +279,8 @@ def train_classifier(
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Fine-tune SecureLink TagalogBERT Classifier (V4)")
-    parser.add_argument("--csv", default="dataset.csv")
+    parser.add_argument("--csv", default=DEFAULT_TRAINING_CSV)
+    parser.add_argument("--feedback-db", help="Include approved context samples from the dashboard's incidents.db")
     parser.add_argument("--model-name", default="jcblaise/roberta-tagalog-base")
     parser.add_argument("--output-dir", default="./securelink_final_model")
     parser.add_argument("--checkpoint-dir", default="./securelink_tagalogbert")
@@ -290,6 +307,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         max_length=args.max_length,
         fp16=args.fp16,
         dry_run=args.dry_run,
+        feedback_db=args.feedback_db,
     )
     return 0
 

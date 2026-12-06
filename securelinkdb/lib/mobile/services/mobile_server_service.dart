@@ -38,6 +38,8 @@ class IncidentReport {
   final String? audioUrl;
   final String? snapshotFile;
   final String? snapshotUrl;
+  final String? duration;
+  final String? level;
 
   IncidentReport({
     required this.id,
@@ -50,12 +52,38 @@ class IncidentReport {
     this.audioUrl,
     this.snapshotFile,
     this.snapshotUrl,
+    this.duration,
+    this.level,
   });
 
   bool get isFlagged => threatScore >= 2.0 || threatLabel.toLowerCase() != 'conversational';
-  bool get isThreat => threatScore >= 4.0;
-  bool get isDanger => threatScore >= 8.0;
+  bool get isDanger => threatScore >= 8.0 || level?.toUpperCase() == 'DANGER';
+  bool get isThreat => !isDanger && (threatScore >= 4.0 || level?.toUpperCase() == 'THREAT');
+  bool get isWarning => !isThreat && !isDanger && (threatScore >= 2.0 || level?.toUpperCase() == 'WARNING');
+  String get severityLabel {
+    if (isDanger) return 'DANGER';
+    if (isThreat) return 'THREAT';
+    if (isWarning) return 'WARNING';
+    return 'NORMAL';
+  }
   String get flagType => threatLabel;
+  bool get hasSnapshot =>
+      (snapshotUrl != null && snapshotUrl!.isNotEmpty) ||
+      (snapshotFile != null && snapshotFile!.isNotEmpty);
+
+  String get fullTime {
+    final match = RegExp(r'(\d{2}:\d{2}:\d{2})').firstMatch(timestamp);
+    if (match != null) return match.group(1)!;
+    final shortMatch = RegExp(r'(\d{2}:\d{2})').firstMatch(timestamp);
+    if (shortMatch != null) return '${shortMatch.group(1)!}:00';
+    return '00:00:00';
+  }
+
+  String get shortTime {
+    final match = RegExp(r'(\d{2}:\d{2})').firstMatch(timestamp);
+    if (match != null) return match.group(1)!;
+    return timestamp;
+  }
 
   IncidentReport copyWith({
     String? id,
@@ -68,6 +96,8 @@ class IncidentReport {
     String? audioUrl,
     String? snapshotFile,
     String? snapshotUrl,
+    String? duration,
+    String? level,
   }) {
     return IncidentReport(
       id: id ?? this.id,
@@ -80,6 +110,8 @@ class IncidentReport {
       audioUrl: audioUrl ?? this.audioUrl,
       snapshotFile: snapshotFile ?? this.snapshotFile,
       snapshotUrl: snapshotUrl ?? this.snapshotUrl,
+      duration: duration ?? this.duration,
+      level: level ?? this.level,
     );
   }
 
@@ -111,9 +143,13 @@ class IncidentReport {
             : null);
 
     return IncidentReport(
-      id: json['id'] as String? ?? 'INC-${DateTime.now().millisecondsSinceEpoch}',
+      id: (json['id'] as String?) ??
+          (json['incident_id'] as String?) ??
+          'INC-${DateTime.now().millisecondsSinceEpoch}',
       deviceId: json['device_id'] as String? ?? 'PIN-001',
-      timestamp: json['timestamp'] as String? ?? DateTime.now().toString(),
+      timestamp: (json['timestamp'] as String?) ??
+          (json['created_at'] as String?) ??
+          DateTime.now().toString(),
       transcript: json['transcript'] as String? ?? 'Speech detected',
       threatScore: (json['threat_score'] is num) ? (json['threat_score'] as num).toDouble() : (json['score'] is num ? (json['score'] as num).toDouble() : 1.0),
       threatLabel: json['threat_label'] as String? ?? (json['category'] as String? ?? 'Conversational'),
@@ -121,6 +157,104 @@ class IncidentReport {
       audioUrl: computedUrl,
       snapshotFile: sf,
       snapshotUrl: computedSnapUrl,
+      duration: json['duration'] as String?,
+      level: json['level'] as String?,
+    );
+  }
+}
+
+/// Protected Wearer Profile with role-based access control & per-profile host routing.
+class ProtectedProfile {
+  static const List<String> categories = ['Student', 'Self', 'Family', 'Staff'];
+  static const List<String> roles = ['Guardian', 'Self', 'Trusted Contact'];
+
+  final String id;
+  final String name;
+  final String category; // 'Student', 'Self', 'Family', 'Staff'
+  final String role; // 'Guardian', 'Self', 'Trusted Contact'
+  final String pinId;
+  final String serverUrl;
+  final String emergencyPhone;
+
+  const ProtectedProfile({
+    required this.id,
+    required this.name,
+    required this.category,
+    required this.role,
+    required this.pinId,
+    required this.serverUrl,
+    this.emergencyPhone = '',
+  });
+
+  bool get isTrustedContact => role.trim().toLowerCase() == 'trusted contact';
+  bool get canControlHardware => !isTrustedContact;
+  String get roleBadgeLabel => role.trim().toUpperCase();
+
+  String get hostNodeLabel {
+    final clean = serverUrl.trim();
+    if (clean.isEmpty) return 'Unassigned Node';
+    if (clean.contains('trycloudflare.com')) {
+      return (category == 'Student' || category == 'Staff')
+          ? 'School Tunnel Node'
+          : 'Personal / Tunnel';
+    }
+    final normalized = clean.contains('://') ? clean : 'http://$clean';
+    final uri = Uri.tryParse(normalized);
+    final host = uri?.host ?? '';
+    if (host.isEmpty) return 'Unassigned Node';
+    if (host == '127.0.0.1' || host == 'localhost') return 'Local Node';
+    return (category == 'Student' || category == 'Staff')
+        ? 'School Node ($host)'
+        : 'Personal LAN ($host)';
+  }
+
+  ProtectedProfile copyWith({
+    String? id,
+    String? name,
+    String? category,
+    String? role,
+    String? pinId,
+    String? serverUrl,
+    String? emergencyPhone,
+  }) {
+    return ProtectedProfile(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      category: category ?? this.category,
+      role: role ?? this.role,
+      pinId: pinId ?? this.pinId,
+      serverUrl: serverUrl ?? this.serverUrl,
+      emergencyPhone: emergencyPhone ?? this.emergencyPhone,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'category': category,
+    'role': role,
+    'pin_id': pinId,
+    'server_url': serverUrl,
+    'emergency_phone': emergencyPhone,
+  };
+
+  factory ProtectedProfile.fromJson(Map<String, dynamic> json) {
+    final rawCat = (json['category'] as String? ?? 'Student').trim();
+    final rawRole = (json['role'] as String? ?? 'Guardian').trim();
+    final safeCat = categories.contains(rawCat) ? rawCat : 'Student';
+    final safeRole = roles.contains(rawRole) ? rawRole : 'Guardian';
+    return ProtectedProfile(
+      id: (json['id'] as String? ?? '').trim().isNotEmpty
+          ? (json['id'] as String).trim()
+          : 'prof-${DateTime.now().millisecondsSinceEpoch}',
+      name: (json['name'] as String? ?? 'Miguel').trim().isNotEmpty
+          ? (json['name'] as String).trim()
+          : 'Miguel',
+      category: safeCat,
+      role: safeRole,
+      pinId: (json['pin_id'] as String? ?? 'PIN-F360').trim().toUpperCase(),
+      serverUrl: (json['server_url'] as String? ?? '').trim(),
+      emergencyPhone: (json['emergency_phone'] as String? ?? '').trim(),
     );
   }
 }
@@ -164,6 +298,7 @@ class MobileServerService extends ChangeNotifier {
 
   // --- Telemetry & Data ---
   final Map<String, DeviceStatus> _devices = {};
+  final Map<String, bool> _pinMutedStates = {};
   final List<WifiCheckpoint> _checkpoints = [];
   final List<IncidentReport> _recentIncidents = [];
   final Set<String> _seenIncidentIds = {}; // Deduplication across reconnects
@@ -171,6 +306,11 @@ class MobileServerService extends ChangeNotifier {
   // --- Paired Pins for this specific Mobile Device ---
   final Set<String> _pairedPinIds = {};
   final Map<String, String> _pinAliases = {}; // e.g. "PIN-001" -> "Student: Juan Dela Cruz"
+
+  // --- Protected Profiles & Consumer Display Mode ---
+  final List<ProtectedProfile> _profiles = [];
+  String _activeProfileId = '';
+  bool _isPlainLanguageMode = false;
 
   // Getters
   String get host => _host;
@@ -192,6 +332,33 @@ class MobileServerService extends ChangeNotifier {
   bool get isAutoDiscoveringCS => _isAutoDiscoveringCS;
   String get statusMessage => _statusMessage;
   bool get harmfulWordsOnly => _harmfulWordsOnly;
+
+  DeviceStatus? get primaryConnectedPin {
+    for (final dev in pairedDevices) {
+      if (dev.online) return dev;
+    }
+    for (final dev in _devices.values) {
+      if (dev.online) return dev;
+    }
+    return null;
+  }
+
+  bool get hasConnectedPin => primaryConnectedPin != null;
+
+  bool isPinMutedFor(String pinId) {
+    final cleanId = pinId.trim().toUpperCase();
+    if (cleanId.isEmpty) return false;
+    if (_pinMutedStates.containsKey(cleanId)) {
+      return _pinMutedStates[cleanId]!;
+    }
+    return _devices[cleanId]?.muted ?? false;
+  }
+
+  bool get isPinMuted {
+    final pin = primaryConnectedPin;
+    if (pin == null) return false;
+    return isPinMutedFor(pin.id);
+  }
 
   /// Whether current connection routes through Cloudflare Tunnel
   bool get isDirectCloudTunnel =>
@@ -380,8 +547,192 @@ class MobileServerService extends ChangeNotifier {
   List<IncidentReport> get pairedIncidents => List.unmodifiable(_recentIncidents);
 
   /// Important incidents only: threats, verbal harassment, or flagged words
-  List<IncidentReport> get importantIncidents =>
-      _recentIncidents.where((i) => i.isFlagged).toList();
+  /// When active profile is Trusted Contact, strictly scopes feed to DANGER (8.0+) events only.
+  List<IncidentReport> get importantIncidents {
+    if (isActiveProfileTrustedContact) {
+      return _recentIncidents.where((i) => i.isDanger).toList();
+    }
+    return _recentIncidents.where((i) => i.isFlagged).toList();
+  }
+
+  List<ProtectedProfile> get protectedProfiles {
+    _ensureDefaultProfileSeeded(persist: false);
+    return List.unmodifiable(_profiles);
+  }
+
+  ProtectedProfile get activeProfile {
+    _ensureDefaultProfileSeeded(persist: false);
+    for (final p in _profiles) {
+      if (p.id == _activeProfileId) return p;
+    }
+    return _profiles.first;
+  }
+
+  String get activeProfileId => activeProfile.id;
+  bool get isActiveProfileTrustedContact => activeProfile.isTrustedContact;
+  bool get canControlActivePin => activeProfile.canControlHardware;
+  bool get isPlainLanguageMode => _isPlainLanguageMode;
+
+  void _ensureDefaultProfileSeeded({bool persist = false}) {
+    if (_profiles.isNotEmpty) {
+      if (_activeProfileId.isEmpty || !_profiles.any((p) => p.id == _activeProfileId)) {
+        _activeProfileId = _profiles.first.id;
+      }
+      return;
+    }
+    final defaultPin = primaryConnectedPin?.id ??
+        (_pairedPinIds.isNotEmpty
+            ? _pairedPinIds.first
+            : (_devices.isNotEmpty ? _devices.keys.first : 'PIN-F360'));
+    final alias = _pinAliases[defaultPin]?.trim() ?? '';
+    final seeded = ProtectedProfile(
+      id: 'prof-default',
+      name: alias.isNotEmpty ? alias : 'Miguel',
+      category: 'Student',
+      role: 'Guardian',
+      pinId: defaultPin,
+      serverUrl: baseHttpUrl,
+      emergencyPhone: '',
+    );
+    _profiles.add(seeded);
+    _activeProfileId = seeded.id;
+    if (persist) {
+      _savePreferences();
+    }
+  }
+
+  void _refreshDefaultProfileFromLiveState() {
+    if (_profiles.length == 1 && _profiles.first.id == 'prof-default') {
+      final current = _profiles.first;
+      final livePin = primaryConnectedPin?.id;
+      final nextPin = (livePin != null && livePin.isNotEmpty) ? livePin : current.pinId;
+      _profiles[0] = current.copyWith(
+        pinId: nextPin,
+        serverUrl: baseHttpUrl,
+      );
+    }
+  }
+
+  Future<void> setPlainLanguageMode(bool enabled) async {
+    _isPlainLanguageMode = enabled;
+    await _savePreferences();
+    notifyListeners();
+  }
+
+  bool _applyServerUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return false;
+    if (trimmed.startsWith('https://') || trimmed.contains('trycloudflare.com')) {
+      final clean = trimmed.startsWith('http://')
+          ? trimmed.replaceFirst('http://', 'https://')
+          : (trimmed.startsWith('https://') ? trimmed : 'https://$trimmed');
+      final uri = Uri.tryParse(clean);
+      final hostOnly = (uri != null && uri.host.isNotEmpty)
+          ? 'https://${uri.host}'
+          : clean.replaceAll(RegExp(r'/+$'), '');
+      _cloudTunnelUrl = hostOnly;
+      _useCloudTunnel = true;
+      return true;
+    }
+
+    final normalized = trimmed.contains('://') ? trimmed : 'http://$trimmed';
+    final uri = Uri.tryParse(normalized);
+    if (uri != null && uri.host.isNotEmpty) {
+      _useCloudTunnel = false;
+      _host = uri.host;
+      if (uri.hasPort && uri.port > 0) {
+        _port = uri.port;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> switchProfile(String profileId) async {
+    _ensureDefaultProfileSeeded(persist: false);
+    final idx = _profiles.indexWhere((p) => p.id == profileId);
+    if (idx < 0) return;
+
+    final target = _profiles[idx];
+    _activeProfileId = target.id;
+    if (target.isTrustedContact && _latestAlert != null && !_latestAlert!.isDanger) {
+      _latestAlert = null;
+    }
+
+    if (target.serverUrl.trim().isNotEmpty) {
+      _applyServerUrl(target.serverUrl);
+    }
+    await _savePreferences();
+    notifyListeners();
+    reconnect();
+  }
+
+  Future<ProtectedProfile> addProtectedProfile({
+    required String name,
+    required String category,
+    required String role,
+    required String pinId,
+    required String serverUrl,
+    String emergencyPhone = '',
+    bool makeActive = false,
+  }) async {
+    _ensureDefaultProfileSeeded(persist: false);
+    final cleanUrl = serverUrl.trim().isNotEmpty ? serverUrl.trim() : baseHttpUrl;
+    final cleanPin = pinId.trim().isNotEmpty ? pinId.trim().toUpperCase() : 'PIN-F360';
+    final profile = ProtectedProfile(
+      id: 'prof-${DateTime.now().millisecondsSinceEpoch}-${_profiles.length}',
+      name: name.trim().isNotEmpty ? name.trim() : 'Wearer',
+      category: ProtectedProfile.categories.contains(category) ? category : 'Student',
+      role: ProtectedProfile.roles.contains(role) ? role : 'Guardian',
+      pinId: cleanPin,
+      serverUrl: cleanUrl,
+      emergencyPhone: emergencyPhone.trim(),
+    );
+    _profiles.add(profile);
+    if (makeActive) {
+      await switchProfile(profile.id);
+    } else {
+      await _savePreferences();
+      notifyListeners();
+    }
+    return profile;
+  }
+
+  Future<void> updateProtectedProfile(ProtectedProfile updated) async {
+    _ensureDefaultProfileSeeded(persist: false);
+    final idx = _profiles.indexWhere((p) => p.id == updated.id);
+    if (idx < 0) return;
+    final previous = _profiles[idx];
+    _profiles[idx] = updated;
+    if (updated.id == _activeProfileId) {
+      if (updated.isTrustedContact && _latestAlert != null && !_latestAlert!.isDanger) {
+        _latestAlert = null;
+      }
+      final urlChanged = previous.serverUrl.trim() != updated.serverUrl.trim();
+      if (urlChanged && updated.serverUrl.trim().isNotEmpty) {
+        _applyServerUrl(updated.serverUrl);
+        await _savePreferences();
+        notifyListeners();
+        reconnect();
+        return;
+      }
+    }
+    await _savePreferences();
+    notifyListeners();
+  }
+
+  Future<bool> deleteProtectedProfile(String profileId) async {
+    _ensureDefaultProfileSeeded(persist: false);
+    if (_profiles.length <= 1 || profileId == _activeProfileId) {
+      return false;
+    }
+    final before = _profiles.length;
+    _profiles.removeWhere((p) => p.id == profileId);
+    if (_profiles.length == before) return false;
+    await _savePreferences();
+    notifyListeners();
+    return true;
+  }
 
   IncidentReport? _latestAlert;
   IncidentReport? get latestAlert => _latestAlert;
@@ -488,9 +839,27 @@ class MobileServerService extends ChangeNotifier {
           );
         }
       }
+
+      // Load Plain-Language Mode preference & Protected Profiles
+      _isPlainLanguageMode = prefs.getBool('is_plain_language_mode') ?? false;
+      final profilesJson = prefs.getString('protected_profiles_json');
+      _profiles.clear();
+      if (profilesJson != null && profilesJson.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(profilesJson) as List<dynamic>;
+          for (final item in decoded) {
+            if (item is Map<String, dynamic>) {
+              _profiles.add(ProtectedProfile.fromJson(item));
+            }
+          }
+        } catch (_) {}
+      }
+      _activeProfileId = prefs.getString('active_profile_id') ?? '';
+      _ensureDefaultProfileSeeded(persist: _profiles.isEmpty);
     } catch (e) {
       debugPrint('[PREFS] Load error: $e');
     }
+    _ensureDefaultProfileSeeded(persist: false);
     notifyListeners();
     // Auto-probe and connect
     autoDiscoverCentralSystem(silent: true);
@@ -512,6 +881,13 @@ class MobileServerService extends ChangeNotifier {
       await prefs.setString('user_role', _userRole);
       await prefs.setStringList('paired_pins', _pairedPinIds.toList());
       await prefs.setString('pin_aliases', jsonEncode(_pinAliases));
+      await prefs.setBool('is_plain_language_mode', _isPlainLanguageMode);
+      _ensureDefaultProfileSeeded(persist: false);
+      await prefs.setString(
+        'protected_profiles_json',
+        jsonEncode(_profiles.map((p) => p.toJson()).toList()),
+      );
+      await prefs.setString('active_profile_id', _activeProfileId);
 
       // Persist authentication token exclusively in FlutterSecureStorage (never plaintext SharedPreferences)
       if (_authToken != null && _authToken!.isNotEmpty) {
@@ -1060,6 +1436,31 @@ class MobileServerService extends ChangeNotifier {
     return {'status': 'error', 'message': 'Unable to poll pairing status'};
   }
 
+  /// Feeds a server WebSocket event JSON payload into the live message handler for widget/unit tests.
+  @visibleForTesting
+  void handleServerMessageForTest(Map<String, dynamic> payload) {
+    _onMessageReceived(jsonEncode(payload));
+  }
+
+  /// Clears transient in-memory state between widget/unit tests.
+  @visibleForTesting
+  void resetStateForTest() {
+    _devices.clear();
+    _pinMutedStates.clear();
+    _checkpoints.clear();
+    _recentIncidents.clear();
+    _seenIncidentIds.clear();
+    _pairedPinIds.clear();
+    _pinAliases.clear();
+    _profiles.clear();
+    _activeProfileId = '';
+    _isPlainLanguageMode = false;
+    _latestAlert = null;
+    _isConnected = false;
+    _isConnecting = false;
+    notifyListeners();
+  }
+
   // --------------------------------------------------------------------------
   // MESSAGE RECEIVER & INCIDENT STREAM
   // --------------------------------------------------------------------------
@@ -1111,10 +1512,28 @@ class MobileServerService extends ChangeNotifier {
             _savePreferences();
           }
         }
+        if (json['pin_muted_states'] is Map) {
+          _pinMutedStates.clear();
+          (json['pin_muted_states'] as Map).forEach((k, v) {
+            final cleanKey = k.toString().trim().toUpperCase();
+            if (cleanKey.isNotEmpty) {
+              _pinMutedStates[cleanKey] = (v == true);
+            }
+          });
+        }
         if (json['devices'] != null) {
           for (final d in (json['devices'] as List)) {
-            final dev = DeviceStatus.fromJson(d as Map<String, dynamic>);
-            _devices[dev.id.toUpperCase()] = dev;
+            final rawMap = d as Map<String, dynamic>;
+            final parsed = DeviceStatus.fromJson(rawMap);
+            final cleanId = parsed.id.toUpperCase();
+            final bool syncedMute = rawMap.containsKey('muted')
+                ? (rawMap['muted'] == true)
+                : (_pinMutedStates[cleanId] ?? parsed.muted);
+            _pinMutedStates[cleanId] = syncedMute;
+            _devices[cleanId] = parsed.copyWith(
+              muted: syncedMute,
+              state: (parsed.online && syncedMute) ? 'MIC MUTED' : parsed.state,
+            );
           }
         }
         if (json['recent_incidents'] != null) {
@@ -1129,24 +1548,67 @@ class MobileServerService extends ChangeNotifier {
           }
         }
         _statusMessage = 'Synced with $csId (${isDirectCloudTunnel ? "Remote" : "Local LAN"})';
+        _refreshDefaultProfileFromLiveState();
         notifyListeners();
         return;
       }
 
       if (eventType == 'pin_registered' && json['device'] != null) {
-        final dev = DeviceStatus.fromJson(json['device']);
-        _devices[dev.id.toUpperCase()] = dev;
+        final rawMap = json['device'] as Map<String, dynamic>;
+        final parsed = DeviceStatus.fromJson(rawMap);
+        final cleanId = parsed.id.toUpperCase();
+        final bool syncedMute = rawMap.containsKey('muted')
+            ? (rawMap['muted'] == true)
+            : (_pinMutedStates[cleanId] ?? parsed.muted);
+        _pinMutedStates[cleanId] = syncedMute;
+        _devices[cleanId] = parsed.copyWith(
+          muted: syncedMute,
+          state: (parsed.online && syncedMute) ? 'MIC MUTED' : parsed.state,
+        );
         notifyListeners();
         return;
       }
 
       if (eventType == 'device_update' && json['device'] != null) {
-        final dev = DeviceStatus.fromJson(json['device']);
-        _devices[dev.id.toUpperCase()] = dev;
-        if (_pairedPinIds.contains(dev.id.toUpperCase())) {
+        final rawMap = json['device'] as Map<String, dynamic>;
+        final parsed = DeviceStatus.fromJson(rawMap);
+        final cleanId = parsed.id.toUpperCase();
+        final bool syncedMute = rawMap.containsKey('muted')
+            ? (rawMap['muted'] == true)
+            : (_pinMutedStates[cleanId] ?? parsed.muted);
+        _pinMutedStates[cleanId] = syncedMute;
+        _devices[cleanId] = parsed.copyWith(
+          muted: syncedMute,
+          state: (parsed.online && syncedMute) ? 'MIC MUTED' : parsed.state,
+        );
+        if (_pairedPinIds.contains(cleanId)) {
           _savePreferences();
         }
         notifyListeners();
+      } else if (eventType == 'pin_mute_update') {
+        final targetId = (json['pin_id'] as String? ?? '').trim().toUpperCase();
+        final bool mutedFlag = json['muted'] == true;
+        if (targetId.isNotEmpty) {
+          _pinMutedStates[targetId] = mutedFlag;
+          if (json['device'] is Map<String, dynamic>) {
+            final dev = DeviceStatus.fromJson(json['device'] as Map<String, dynamic>);
+            _devices[targetId] = dev.copyWith(
+              muted: mutedFlag,
+              state: (dev.online && mutedFlag) ? 'MIC MUTED' : dev.state,
+            );
+          } else if (_devices.containsKey(targetId)) {
+            final existing = _devices[targetId]!;
+            _devices[targetId] = existing.copyWith(
+              muted: mutedFlag,
+              state: existing.online
+                  ? (mutedFlag
+                      ? 'MIC MUTED'
+                      : (existing.state.toUpperCase().contains('MUTED') ? 'VAD ARMED' : existing.state))
+                  : existing.state,
+            );
+          }
+          notifyListeners();
+        }
       } else if (eventType == 'cloud_tunnel_update') {
         final newUrl = json['cloud_tunnel_url'] as String?;
         final state = json['state'] as String?;
@@ -1197,7 +1659,7 @@ class MobileServerService extends ChangeNotifier {
         if (_pairedPinIds.isEmpty || _pairedPinIds.contains(inc.deviceId.toUpperCase())) {
           _recentIncidents.insert(0, inc);
           if (_recentIncidents.length > 50) _recentIncidents.removeLast();
-          if (inc.isFlagged) {
+          if (inc.isFlagged && (!isActiveProfileTrustedContact || inc.isDanger)) {
             _latestAlert = inc;
           }
           notifyListeners();
@@ -1300,11 +1762,18 @@ class MobileServerService extends ChangeNotifier {
         final body = await res.transform(utf8.decoder).join();
         final json = jsonDecode(body);
         if (json['devices'] != null) {
-          final list = (json['devices'] as List)
-              .map((d) => DeviceStatus.fromJson(d as Map<String, dynamic>))
-              .toList();
-          for (final dev in list) {
-            _devices[dev.id.toUpperCase()] = dev;
+          for (final d in (json['devices'] as List)) {
+            final rawMap = d as Map<String, dynamic>;
+            final parsed = DeviceStatus.fromJson(rawMap);
+            final cleanId = parsed.id.toUpperCase();
+            final bool syncedMute = rawMap.containsKey('muted')
+                ? (rawMap['muted'] == true)
+                : (_pinMutedStates[cleanId] ?? parsed.muted);
+            _pinMutedStates[cleanId] = syncedMute;
+            _devices[cleanId] = parsed.copyWith(
+              muted: syncedMute,
+              state: (parsed.online && syncedMute) ? 'MIC MUTED' : parsed.state,
+            );
           }
           _savePreferences();
           notifyListeners();
@@ -1618,6 +2087,13 @@ class MobileServerService extends ChangeNotifier {
     String? pairingCode,
     Uri? apSaveUri,
   }) async {
+    if (isActiveProfileTrustedContact) {
+      return {
+        'success': false,
+        'code': 'ERR_ROLE_RESTRICTED',
+        'error': 'View-Only • Trusted Contact cannot provision Pin Wi-Fi.',
+      };
+    }
     final cleanId = pinId.trim().toUpperCase();
 
     // 1. First attempt direct HTTP POST connection to Pin Setup AP captive portal
@@ -1652,7 +2128,7 @@ class MobileServerService extends ChangeNotifier {
       client.close(force: true);
     }
 
-    // 2. Also register via Central System deploy API
+    // 2. Also register via Central System deploy API (without re-probing SoftAP if direct AP failed)
     final checkpoint = WifiCheckpoint(
       id: 'chk_pair_${DateTime.now().millisecondsSinceEpoch}',
       name: 'Paired AP ($ssid)',
@@ -1661,7 +2137,23 @@ class MobileServerService extends ChangeNotifier {
       serverIp: _host,
       serverPort: _port,
     );
-    await deployCheckpoint(checkpoint, target: cleanId);
+    final otaDispatched = await deployCheckpoint(
+      checkpoint,
+      target: cleanId,
+      softApSucceeded: directApSuccess,
+      trySoftApFallback: false,
+    );
+
+    if (!directApSuccess && !otaDispatched) {
+      _statusMessage = 'Wi-Fi setup failed: Pin Setup AP (192.168.4.1) and Central System unreachable';
+      notifyListeners();
+      return {
+        'success': false,
+        'direct_ap': false,
+        'pin_id': cleanId,
+        'error': 'Could not reach Pin Setup AP (192.168.4.1) or Central System server.',
+      };
+    }
 
     // 3. Mark as paired on this mobile device
     await pairPin(cleanId, alias: alias, method: directApSuccess ? 'Pin AP Direct' : 'Central OTA');
@@ -2034,7 +2526,13 @@ class MobileServerService extends ChangeNotifier {
   // --------------------------------------------------------------------------
   // FLEET ACTIONS
   // --------------------------------------------------------------------------
-  Future<bool> deployCheckpoint(WifiCheckpoint chk, {String target = 'ALL'}) async {
+  Future<bool> deployCheckpoint(
+    WifiCheckpoint chk, {
+    String target = 'ALL',
+    bool softApSucceeded = false,
+    bool trySoftApFallback = true,
+    Uri? apSaveUri,
+  }) async {
     final payload = {
       'event_type': 'deploy_wifi_checkpoint',
       'id': chk.id,
@@ -2047,23 +2545,77 @@ class MobileServerService extends ChangeNotifier {
       'method': 'wifi',
     };
 
+    bool wsDispatched = false;
     if (_isConnected && _channel != null) {
       try {
-        _channel?.sink.add(jsonEncode(payload));
+        _channel!.sink.add(jsonEncode(payload));
+        wsDispatched = true;
       } catch (_) {}
     }
 
+    bool restDispatched = false;
+    final restClient = HttpClient()..connectionTimeout = const Duration(seconds: 3);
     try {
-      final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
-      final req = await client.postUrl(getApiUri('/checkpoints/deploy'));
+      final req = await restClient
+          .postUrl(getApiUri('/checkpoints/deploy'))
+          .timeout(const Duration(seconds: 3));
       req.headers.contentType = ContentType.json;
       req.write(jsonEncode(payload));
-      final res = await req.close();
-      client.close();
-      if (res.statusCode == 200) {
+      final res = await req.close().timeout(const Duration(seconds: 3));
+      await res.drain<void>();
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        restDispatched = true;
         _fetchCheckpointsRest();
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      restClient.close(force: true);
+    }
+
+    bool apDispatched = softApSucceeded;
+    if (!apDispatched && !wsDispatched && !restDispatched && trySoftApFallback) {
+      final targetApUri = apSaveUri ?? Uri.parse('http://192.168.4.1/save');
+      final fallbackServer = chk.serverIp.trim().isNotEmpty
+          ? chk.serverIp.trim()
+          : (isDirectCloudTunnel ? baseHttpUrl : _host);
+      final fallbackPort = chk.serverPort > 0
+          ? chk.serverPort
+          : (isDirectCloudTunnel ? 443 : _port);
+      final formMap = <String, String>{
+        'ssid': chk.ssid,
+        'pass': chk.pass,
+        'server': fallbackServer,
+        'port': '$fallbackPort',
+      };
+      final bodyBytes = utf8.encode(Uri(queryParameters: formMap).query);
+      final apClient = HttpClient()
+        ..connectionTimeout = const Duration(milliseconds: 1500);
+      try {
+        final req = await apClient
+            .postUrl(targetApUri)
+            .timeout(const Duration(seconds: 2));
+        req.headers.set(
+          HttpHeaders.contentTypeHeader,
+          'application/x-www-form-urlencoded; charset=utf-8',
+        );
+        req.contentLength = bodyBytes.length;
+        req.add(bodyBytes);
+        final res = await req.close().timeout(const Duration(seconds: 2));
+        await res.drain<void>();
+        if (res.statusCode == 200) {
+          apDispatched = true;
+        }
+      } catch (_) {
+      } finally {
+        apClient.close(force: true);
+      }
+    }
+
+    if (!(apDispatched || wsDispatched || restDispatched)) {
+      _statusMessage = 'Wi-Fi update failed: Pin SoftAP and Central System unreachable';
+      notifyListeners();
+      return false;
+    }
 
     final now = DateTime.now();
     for (final key in _devices.keys) {
@@ -2080,6 +2632,9 @@ class MobileServerService extends ChangeNotifier {
   }
 
   Future<bool> forgetWifi({String target = 'ALL'}) async {
+    if (isActiveProfileTrustedContact) {
+      return false;
+    }
     final payload = {
       'event_type': 'forget_wifi',
       'command': 'CMD:FORGET_WIFI',
@@ -2156,6 +2711,82 @@ class MobileServerService extends ChangeNotifier {
     await _savePreferences();
     _syncWithCentralSystem();
     notifyListeners();
+  }
+
+  Future<void> syncPinStatus() async {
+    await Future.wait([
+      _fetchDevicesRest(),
+      _fetchCheckpointsRest(),
+      _fetchCloudTunnelRest(),
+    ]);
+    if (!_isConnected && isPaired) {
+      reconnect();
+    } else {
+      notifyListeners();
+    }
+  }
+
+  Future<void> connectAndSaveServerUrl(String rawUrl) async {
+    if (!_applyServerUrl(rawUrl)) return;
+    _ensureDefaultProfileSeeded(persist: false);
+    final activeIdx = _profiles.indexWhere((p) => p.id == _activeProfileId);
+    if (activeIdx >= 0) {
+      _profiles[activeIdx] = _profiles[activeIdx].copyWith(serverUrl: baseHttpUrl);
+    }
+    await _savePreferences();
+    notifyListeners();
+    reconnect();
+  }
+
+  Future<void> setPinMuted(bool muted, {String? pinId}) async {
+    if (isActiveProfileTrustedContact) return;
+    final targetPinId = (pinId ?? primaryConnectedPin?.id ?? '').trim().toUpperCase();
+    if (targetPinId.isEmpty) return;
+
+    _pinMutedStates[targetPinId] = muted;
+    if (_devices.containsKey(targetPinId)) {
+      final existing = _devices[targetPinId]!;
+      _devices[targetPinId] = existing.copyWith(
+        muted: muted,
+        state: existing.online
+            ? (muted
+                ? 'MIC MUTED'
+                : (existing.state.toUpperCase().contains('MUTED') ? 'VAD ARMED' : existing.state))
+            : existing.state,
+      );
+    }
+    notifyListeners();
+
+    final payload = {
+      'type': 'set_pin_mute',
+      'event_type': 'set_pin_mute',
+      'pin_id': targetPinId,
+      'muted': muted,
+    };
+
+    bool sentViaWs = false;
+    if (_isConnected && _channel != null) {
+      try {
+        _channel!.sink.add(jsonEncode(payload));
+        sentViaWs = true;
+      } catch (_) {}
+    }
+
+    if (!sentViaWs) {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+      try {
+        final req = await client
+            .postUrl(getApiUri('/pin/mute'))
+            .timeout(const Duration(seconds: 2));
+        req.headers.contentType = ContentType.json;
+        req.write(jsonEncode({'pin_id': targetPinId, 'muted': muted}));
+        final res = await req.close().timeout(const Duration(seconds: 2));
+        await res.drain<void>();
+      } catch (_) {
+      } finally {
+        client.close(force: true);
+      }
+    }
   }
 
   void toggleHarmfulWordsOnly([bool? targetState]) {
