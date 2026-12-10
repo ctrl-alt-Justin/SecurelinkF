@@ -237,6 +237,11 @@ String _generateShutdownToken() {
 class ServerManager {
   static Process? _ownedBackendProcess;
   static String? _ownedShutdownToken;
+
+  static void authorizeLocalEnrollment(HttpClientRequest request) {
+    final token = _ownedShutdownToken;
+    if (token != null) request.headers.set('X-SecureLink-Desktop-Token', token);
+  }
   static String _ownedHost = '127.0.0.1';
   static int _ownedPort = 8080;
   static Future<void>? _stoppingFuture;

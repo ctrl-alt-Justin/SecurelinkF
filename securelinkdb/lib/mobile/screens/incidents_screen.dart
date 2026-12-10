@@ -246,6 +246,15 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
     }
   }
 
+  bool _bleMatches(DeviceStatus? pin) {
+    if (!_bleService.isPinConnected) return false;
+    final id = (_bleService.connectedPinState?.deviceId ??
+            _bleService.connectedPinId ?? '')
+        .trim()
+        .toUpperCase();
+    return id.isNotEmpty && (pin == null || pin.id.toUpperCase() == id);
+  }
+
   DeviceStatus? get _heroPin {
     final primary = widget.service.primaryConnectedPin;
     if (primary != null) return primary;
@@ -293,9 +302,10 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
     final int dangerCount = baseFeed.where((i) => i.isDanger).length;
     final bool serverOnline = widget.service.isConnected;
     final pin = _heroPin;
-    final bool pinLiveServer = serverOnline && pin != null && pin.online;
-    final bool bleConnected = _bleService.isPinConnected;
-    final bool pinLiveBle = !pinLiveServer && bleConnected;
+    final bool pinLiveServer =
+        serverOnline && pin != null && pin.hasDirectHubConnection;
+    final bool bleMatchesPin = _bleMatches(pin);
+    final bool pinLiveBle = !pinLiveServer && bleMatchesPin;
     final bool pinLive = pinLiveServer || pinLiveBle;
     final bool isMuted = pinLiveServer
         ? (widget.service.isPinMutedFor(pin.id) || pin.muted)
@@ -921,9 +931,10 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
     final bool plain = widget.service.isPlainLanguageMode;
     final bool isTrustedReadOnly = profile.isTrustedContact;
     final bool serverOnline = widget.service.isConnected;
-    final bool pinLiveServer = serverOnline && pin != null && pin.online;
-    final bool bleConnected = _bleService.isPinConnected;
-    final bool pinLiveBle = !pinLiveServer && bleConnected;
+    final bool pinLiveServer =
+        serverOnline && pin != null && pin.hasDirectHubConnection;
+    final bool bleMatchesPin = _bleMatches(pin);
+    final bool pinLiveBle = !pinLiveServer && bleMatchesPin;
     final bool pinLive = pinLiveServer || pinLiveBle;
     final BlePinState? bleState = _bleService.connectedPinState;
     final bool isMuted = pinLiveServer
@@ -937,24 +948,16 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
             (pin?.id ?? (profile.pinId.isNotEmpty ? profile.pinId : 'PIN-UNPAIRED')))
         : (pin?.id ?? (profile.pinId.isNotEmpty ? profile.pinId : 'PIN-UNPAIRED'));
 
-    String transportTag = 'OFFLINE';
+    String transportTag = 'STATUS UNKNOWN';
     if (pinLiveServer) {
-      final src = (pin.connectionSource ?? '').toUpperCase();
-      if (src == 'USB') {
-        transportTag = 'USB DIRECT';
-      } else if (src == 'MOBILE_BLE_RELAY') {
-        transportTag = 'BLE RELAY';
-      } else if (widget.service.isDirectCloudTunnel) {
-        transportTag = 'WI-FI TUNNEL';
-      } else {
-        transportTag = 'WI-FI LAN';
-      }
+      transportTag = pin.connectionSource == 'USB' ? 'USB TO HUB' : 'WI-FI TO HUB';
     } else if (pinLiveBle) {
-      transportTag = 'BLE OFFLINE';
+      transportTag = 'BLUETOOTH CONNECTED';
     }
 
     final String headerTitle = plain
-        ? '${profile.name}\'s Safety Pin • ${pinLiveServer ? "Connected" : (pinLiveBle ? "Bluetooth Offline" : "Offline")}'
+        ? '${profile.name}\'s Safety Pin • '
+            '${pinLiveServer ? "Connected to hub" : (pinLiveBle ? "Bluetooth connected" : "Status unknown")}'
         : '$pinId • $transportTag';
 
     final Color statusDotColor;
@@ -963,23 +966,14 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
     final AcousticWaveformState waveformState;
 
     if (pinLiveBle) {
-      if (isMuted) {
-        statusDotColor = MobileDesignSystem.warmAmber;
-        statusTextColor = MobileDesignSystem.warmAmber;
-        statusText = plain
-            ? 'Mic Paused (Offline Mode)'
-            : 'MIC MUTED • OFFLINE MODE';
-        waveformState = AcousticWaveformState.muted;
-      } else {
-        statusDotColor = MobileDesignSystem.primaryGreen;
-        statusTextColor = MobileDesignSystem.primaryGreen;
-        statusText = plain
-            ? 'Offline Mode Active'
-            : (bleState?.recording == true
-                ? 'OFFLINE MODE • RECORDING'
-                : 'OFFLINE MODE • RECORDING READY');
-        waveformState = AcousticWaveformState.listening;
-      }
+      statusDotColor = MobileDesignSystem.warmAmber;
+      statusTextColor = MobileDesignSystem.warmAmber;
+      statusText = isMuted
+          ? 'MIC MUTED'
+          : (bleState?.recording == true ? 'RECORDING (BADGE REPORT)' : 'HUB STATUS UNKNOWN');
+      waveformState = isMuted
+          ? AcousticWaveformState.muted
+          : AcousticWaveformState.offline;
     } else if (!serverOnline) {
       statusDotColor = MobileDesignSystem.warmAmber;
       statusTextColor = const Color(0xFFFCD34D);
@@ -988,7 +982,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
     } else if (!pinLiveServer) {
       statusDotColor = MobileDesignSystem.statusDanger;
       statusTextColor = MobileDesignSystem.statusDanger;
-      statusText = plain ? 'Badge status unavailable' : 'DISCONNECTED';
+      statusText = plain ? 'Badge status unavailable' : 'PIN-TO-HUB STATUS UNKNOWN';
       waveformState = AcousticWaveformState.offline;
     } else if (isMuted) {
       statusDotColor = MobileDesignSystem.warmAmber;
@@ -1004,7 +998,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
 
     final int? displayBattery = (pinLiveServer && pin.isBatteryValid)
         ? pin.battery
-        : (pinLiveBle && bleState != null && bleState.batteryPct >= 0
+        : (bleMatchesPin && bleState != null && bleState.batteryPct >= 0 && bleState.batteryPct <= 100
             ? bleState.batteryPct
             : null);
     IconData batteryIconFor(int pct) {
@@ -1020,27 +1014,27 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
       return MobileDesignSystem.primaryGreenMint;
     }
 
-    final String specText;
-    if (pinLiveBle) {
-      if (bleState?.wifiConnected == true) {
-        final ssidLabel = bleState!.wifiSsid.isNotEmpty ? bleState.wifiSsid : 'Connected';
-        final ipPart = bleState.ipAddress.isNotEmpty ? ' (${bleState.ipAddress})' : '';
-        final savedPart = bleState.offlineFiles > 0 ? ' • ${bleState.offlineFiles} SAVED' : '';
-        specText = 'OFFLINE MODE • WI-FI $ssidLabel$ipPart$savedPart';
-      } else {
-        final savedPart = (bleState?.offlineFiles ?? 0) > 0 ? ' • ${bleState!.offlineFiles} SAVED' : '';
-        specText = 'OFFLINE MODE • LITTLEFS LOCAL RECORDING$savedPart';
-      }
-    } else {
-      specText = plain
-          ? (pinLive ? 'Microphone and camera' : 'Live badge information unavailable')
-          : '16kHz PDM • SPEEX VAD • OV3660 STANDBY';
-    }
+    final wifiText = (pinLiveServer && pin.connectionSource == 'ESP32_DIRECT') ||
+            (bleMatchesPin && bleState?.wifiConnected == true)
+        ? 'Wi-Fi joined'
+        : 'Wi-Fi unknown';
+    final appHubText = serverOnline
+        ? (widget.service.isDirectCloudTunnel ? 'App hub: remote' : 'App hub: local')
+        : 'App hub: disconnected';
+    final specs = <String>[
+      bleMatchesPin ? 'BLE connected' : 'BLE not connected',
+      wifiText,
+      appHubText,
+      if (pinLiveServer && pin.lastSeen != 'Unknown') 'Last seen: ${pin.lastSeen}',
+      if (bleMatchesPin && (bleState?.offlineFiles ?? 0) > 0)
+        '${bleState!.offlineFiles} queued',
+    ];
+    final specText = specs.join(' • ');
 
     return TopLitGlassCard(
       borderTint: isMuted
           ? MobileDesignSystem.warmAmber
-          : ((!serverOnline && !bleConnected)
+          : ((!serverOnline && !bleMatchesPin)
               ? MobileDesignSystem.warmAmber.withValues(alpha: 0.6)
               : (pinLiveBle
                   ? MobileDesignSystem.primaryGreen.withValues(alpha: 0.55)
@@ -1117,7 +1111,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   MiniAcousticWaveform(state: waveformState),
-                  if (displayBattery != null) ...[
+                  ...[
                     const SizedBox(height: 6),
                     Container(
                       padding: const EdgeInsets.symmetric(
@@ -1135,17 +1129,21 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            pinLiveServer && pin.isBatteryValid
-                                ? pin.batteryIcon
-                                : batteryIconFor(displayBattery),
+                            displayBattery == null
+                                ? Icons.battery_unknown_rounded
+                                : (pinLiveServer && pin.isBatteryValid
+                                    ? pin.batteryIcon
+                                    : batteryIconFor(displayBattery)),
                             size: 14,
-                            color: pinLiveServer && pin.isBatteryValid
-                                ? pin.batteryColor
-                                : batteryColorFor(displayBattery),
+                            color: displayBattery == null
+                                ? Colors.white54
+                                : (pinLiveServer && pin.isBatteryValid
+                                    ? pin.batteryColor
+                                    : batteryColorFor(displayBattery)),
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            '$displayBattery%',
+                            displayBattery == null ? 'Unknown' : '$displayBattery%',
                             style: MobileDesignSystem.mono(
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
@@ -1184,7 +1182,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
                 Expanded(
                   child: Text(
                     specText,
-                    maxLines: 1,
+                    maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                     style: MobileDesignSystem.mono(
                       fontSize: 10,

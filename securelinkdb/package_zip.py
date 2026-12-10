@@ -36,6 +36,8 @@ GET_PIP_URL = "https://bootstrap.pypa.io/get-pip.py"
 BACKEND_FILES = [
     "server.py",
     "usb_manager.py",
+    "device_registry.py",
+    "offline_archive.py",
     "context_engine.py",
     "gemini_analyzer.py",
     "incident_store.py",

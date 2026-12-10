@@ -15,6 +15,7 @@ import logging
 import platform
 import subprocess
 import urllib.request
+import urllib.error
 from typing import Optional, Dict, Any, Callable
 
 logger = logging.getLogger("securelink.tunnel")
@@ -25,6 +26,26 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CLOUDFLARED_LOCAL_WIN = os.path.join(BASE_DIR, "cloudflared.exe")
 TUNNEL_CONFIG_FILE = os.path.join(BASE_DIR, "tunnel_config.json")
 URL_PATTERN = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+
+def classify_cloudflared_error(line: str) -> Optional[str]:
+    """Turn provider output into safe diagnostics; never expose raw stderr."""
+    message = line.casefold()
+    if "permission denied" in message or "access is denied" in message:
+        return "cloudflared reported a permissions error."
+    if "certificate" in message and any(x in message for x in ("invalid", "unknown authority", "expired", "verify", "trust")):
+        return "cloudflared reported a certificate verification error."
+    if "no such host" in message or "lookup" in message and ("failed" in message or "timeout" in message):
+        return "cloudflared could not resolve a required hostname."
+    if "rate limit" in message or re.search(r"\b429\b", message):
+        return "Cloudflare rate-limited the Quick Tunnel request (HTTP 429)."
+    if "connection refused" in message:
+        return "cloudflared reported a refused connection."
+    if "timeout" in message or "deadline exceeded" in message or "timed out" in message:
+        return "cloudflared reported a network timeout."
+    if "failed to request quick tunnel" in message or "failed to create" in message:
+        return "Cloudflare rejected or failed to create the Quick Tunnel."
+    return None
+
 
 class TunnelState:
     OFFLINE = "Offline"
@@ -39,6 +60,7 @@ class CloudflareTunnelManager:
         self.on_url_change = on_url_change
         self.state = TunnelState.OFFLINE
         self.active_url: Optional[str] = None
+        self._verified_url: Optional[str] = None
         self.process: Optional[subprocess.Popen] = None
         self.error_message: Optional[str] = None
         self.started_at: Optional[float] = None
@@ -109,13 +131,42 @@ class CloudflareTunnelManager:
             "is_installed": self.is_installed(),
             "uptime_seconds": uptime,
             "error_message": self.error_message,
+            "http_health_verified": bool(
+                self.state == TunnelState.CONNECTED and self.active_url
+                and self.active_url == self._verified_url
+            ),
             "install_instructions": self.get_install_instructions() if not self.is_installed() else None,
         }
 
-    async def start(self) -> Dict[str, Any]:
+    async def _local_health_ok(self) -> bool:
+        """Check this PC directly, without proxies, before starting cloudflared."""
+        def probe() -> bool:
+            url = f"http://127.0.0.1:{self.port}/health"
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                with opener.open(url, timeout=2.0) as response:
+                    if response.status != 200 or response.geturl() != url:
+                        return False
+                    data = json.loads(response.read(8192))
+                    return isinstance(data, dict) and (
+                        data.get("app") == "SecureLink AI Server"
+                        and data.get("status") == "online"
+                    )
+            except (OSError, ValueError, UnicodeError):
+                return False
+
+        return await asyncio.to_thread(probe)
+
+    async def start(self, *, retry: bool = False) -> Dict[str, Any]:
         """Starts the Quick Tunnel with single-instance enforcement and background monitoring."""
         async with self._lock:
+            if retry and self._stop_requested:
+                return self.get_status()
             self._stop_requested = False
+            if not await self._local_health_ok():
+                self.state = TunnelState.ERROR
+                self.error_message = f"Local SecureLink backend is not ready on port {self.port}."
+                return self.get_status()
             bin_path = self.find_cloudflared_binary()
             if not bin_path:
                 self.state = TunnelState.ERROR
@@ -131,8 +182,10 @@ class CloudflareTunnelManager:
             self._cleanup_orphaned_processes()
 
             self.state = TunnelState.STARTING
-            self.error_message = None
+            if not retry:
+                self.error_message = None
             self.active_url = None
+            self._verified_url = None
             self._save_config(None)
 
             cmd = [bin_path, "tunnel", "--url", f"http://127.0.0.1:{self.port}", "--protocol", "http2", "--no-autoupdate"]
@@ -146,57 +199,58 @@ class CloudflareTunnelManager:
                     bufsize=1,
                     creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
                 )
-            except Exception as e:
+            except OSError as exc:
                 self.state = TunnelState.ERROR
-                self.error_message = f"Failed to spawn cloudflared: {e}"
+                code = getattr(exc, "winerror", None) or exc.errno
+                suffix = f" (OS error {code})" if isinstance(code, int) else ""
+                self.error_message = f"Windows or the host OS could not launch cloudflared{suffix}."
                 return self.get_status()
 
             # Launch asynchronous output parser & monitor
-            if self._monitor_task and not self._monitor_task.done():
+            if (self._monitor_task and self._monitor_task is not asyncio.current_task()
+                    and not self._monitor_task.done()):
                 self._monitor_task.cancel()
-            self._monitor_task = asyncio.create_task(self._monitor_loop())
+            self._monitor_task = asyncio.create_task(self._monitor_loop(self.process))
 
             return self.get_status()
 
-    async def _monitor_loop(self):
+    async def _monitor_loop(self, process: subprocess.Popen):
         """Asynchronously parses cloudflared output for tunnel URL, validates reachability, and monitors liveness."""
         loop = asyncio.get_running_loop()
         tunnel_url = None
 
-        def read_line():
-            if self.process and self.process.stdout:
-                return self.process.stdout.readline()
-            return ""
-
-        while self.process and self.process.poll() is None:
-            line = await loop.run_in_executor(None, read_line)
+        while self.process is process and not self._stop_requested:
+            line = await loop.run_in_executor(None, process.stdout.readline)
+            if self.process is not process or self._stop_requested:
+                return
             if not line:
+                if process.poll() is not None:
+                    break
                 await asyncio.sleep(0.1)
                 continue
 
             clean_line = line.strip()
-            
-            # Surface explicit cloudflared warnings and errors for visibility
-            if any(term in clean_line.lower() for term in ["err", "error", "failed to create", "fatal"]):
-                logger.warning(f"[CLOUDFLARED] {clean_line}")
+            diagnostic = classify_cloudflared_error(clean_line)
+            if diagnostic and self.state != TunnelState.CONNECTED:
+                self.error_message = diagnostic
+                logger.warning("[CLOUDFLARED] %s", diagnostic)
 
-            # Look for trycloudflare.com URL
             if not tunnel_url:
                 match = URL_PATTERN.search(clean_line)
                 if match:
-                    candidate_url = match.group(0).strip()
-                    logger.info(f"[TUNNEL] Captured candidate tunnel URL: {candidate_url}. Verifying origin health...")
-                    tunnel_url = candidate_url
-                    # Verify origin reachability asynchronously before promoting to CONNECTED
-                    asyncio.create_task(self._verify_and_activate_tunnel(candidate_url))
+                    tunnel_url = match.group(0)
+                    asyncio.create_task(self._verify_and_activate_tunnel(tunnel_url, process))
 
-        exit_code = self.process.poll() if self.process else -1
+        exit_code = process.poll()
         logger.warning(f"[TUNNEL] cloudflared process ended with exit code {exit_code}")
 
         if not self._stop_requested:
             # Unexpected termination: transition to Reconnecting and backoff restart
             self.state = TunnelState.RECONNECTING
             self.active_url = None
+            self._verified_url = None
+            if not self.error_message:
+                self.error_message = f"cloudflared exited before or during tunnel operation (exit code {exit_code})."
             self._save_config(None)
             if self.on_url_change:
                 try:
@@ -213,17 +267,20 @@ class CloudflareTunnelManager:
             await asyncio.sleep(backoff_secs)
 
             if not self._stop_requested:
-                await self.start()
+                await self.start(retry=True)
         else:
             self.state = TunnelState.OFFLINE
             self.active_url = None
             self._save_config(None)
 
-    async def _verify_and_activate_tunnel(self, candidate_url: str):
+    async def _verify_and_activate_tunnel(self, candidate_url: str, process: subprocess.Popen):
         """Asynchronously validates that the origin server responds HTTP 200 before advertising CONNECTED state."""
         is_reachable = await self._validate_reachability(candidate_url, max_retries=15)
-        if is_reachable and not self._stop_requested:
+        if self._stop_requested or self.process is not process or process.poll() is not None:
+            return
+        if is_reachable:
             self.active_url = candidate_url
+            self._verified_url = candidate_url
             self.state = TunnelState.CONNECTED
             self.started_at = time.time()
             self.consecutive_crashes = 0
@@ -237,12 +294,12 @@ class CloudflareTunnelManager:
                         await res
                 except Exception as ex:
                     logger.error(f"[TUNNEL] Callback error: {ex}")
-        elif not self._stop_requested:
+        else:
             self.state = TunnelState.ERROR
             self.active_url = None
             self.error_message = (
-                f"Cloudflare Edge active at {candidate_url}, but local origin port {self.port} "
-                "is unreachable (HTTP 502/503). Ensure server.py is running!"
+                f"Cloudflare issued a tunnel URL, but the HTTPS health probe did not verify "
+                f"the SecureLink backend on port {self.port}."
             )
             self._save_config(None)
             logger.error(f"[TUNNEL] {self.error_message}")
@@ -271,8 +328,13 @@ class CloudflareTunnelManager:
                     try:
                         with urllib.request.urlopen(req, timeout=3.0) as resp:
                             status = getattr(resp, "status", None) or (resp.getcode() if hasattr(resp, "getcode") else None)
-                            # Only HTTP 200 (or acceptable redirect 307) confirms origin is genuinely responsive
-                            return status in [200, 307]
+                            if status != 200 or resp.geturl() != check_endpoint:
+                                return False
+                            data = json.loads(resp.read(8192))
+                            return isinstance(data, dict) and (
+                                data.get("app") == "SecureLink AI Server"
+                                and data.get("status") == "online"
+                            )
                     except urllib.error.HTTPError as he:
                         # 502/503 indicates Cloudflare Edge is up but origin is not answering yet
                         logger.debug(f"[TUNNEL-PROBE] Origin not ready yet (HTTP {he.code})")
@@ -295,6 +357,7 @@ class CloudflareTunnelManager:
             self.state = TunnelState.OFFLINE
             self.active_url = None
             self.started_at = None
+            self._verified_url = None
             self.error_message = None
             self._save_config(None)
             

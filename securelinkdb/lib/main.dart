@@ -1614,6 +1614,7 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
     try {
       final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
       final req = await client.postUrl(Uri.parse('http://127.0.0.1:8080/api/checkpoints/deploy'));
+      ServerManager.authorizeLocalEnrollment(req);
       req.headers.contentType = ContentType.json;
       req.write(jsonEncode({
         'checkpoint_id': checkpoint.id,
@@ -2904,6 +2905,8 @@ class _CloudflareTunnelDialogState extends State<_CloudflareTunnelDialog> {
   bool _isSaving = false;
   bool _isRefreshing = false;
   bool _isActionInProgress = false;
+  Timer? _statusTimer;
+  DateTime? _validationDeadline;
   String _statusMsg = '';
   late String _tunnelState;
   late bool _installed;
@@ -2921,77 +2924,153 @@ class _CloudflareTunnelDialogState extends State<_CloudflareTunnelDialog> {
 
   @override
   void dispose() {
+    _statusTimer?.cancel();
     _urlCtrl.dispose();
     super.dispose();
   }
 
+  Future<Map<String, dynamic>> _readTunnelStatus({
+    bool start = false,
+  }) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+    try {
+      final endpoint = start ? '/api/cloud-tunnel/start' : '/api/cloud-tunnel';
+      final url = Uri.parse('http://127.0.0.1:8080$endpoint');
+      final req = start ? await client.postUrl(url) : await client.getUrl(url);
+      final res = await req.close().timeout(const Duration(seconds: 7));
+      if (res.statusCode != 200) throw HttpException('HTTP ' + res.statusCode.toString());
+      final body = await res.transform(utf8.decoder).join()
+          .timeout(const Duration(seconds: 3));
+      final data = jsonDecode(body);
+      if (data is! Map<String, dynamic>) {
+        throw const FormatException('Invalid tunnel status response');
+      }
+      return data;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  String? _safeTunnelError(Object? value) {
+    if (value is! String) return null;
+    // Accept only the backend's documented status messages, not raw logs/body.
+    if (RegExp(
+      r'^(Local SecureLink backend is not ready on port \d+\.|'
+      r'cloudflared executable not found on host\.|'
+      r'Windows or the host OS could not launch cloudflared( \(OS error \d+\))?\.|'
+      r'cloudflared exited before or during tunnel operation \(exit code -?\d+\)\.|'
+      r'cloudflared reported a (permissions error|certificate verification error|refused connection|network timeout)\.|'
+      r'cloudflared could not resolve a required hostname\.|'
+      r'Cloudflare rate-limited the Quick Tunnel request \(HTTP 429\)\.|'
+      r'Cloudflare rejected or failed to create the Quick Tunnel\.|'
+      r'Cloudflare issued a tunnel URL, but the HTTPS health probe did not verify the SecureLink backend on port \d+\.)$',
+      caseSensitive: false,
+    ).hasMatch(value)) return value;
+    return null;
+  }
+
+  void _applyTunnelStatus(Map<String, dynamic> data) {
+    if (!mounted) return;
+    final state = data['state'];
+    final url = data['cloud_tunnel_url'];
+    final installed = data['is_installed'];
+    final guide = data['install_instructions'];
+    final error = _safeTunnelError(data['error_message']);
+    setState(() {
+      if (state is String) _tunnelState = state;
+      if (url is String) {
+        final next = url.trim();
+        if (next != _urlCtrl.text) {
+          _urlCtrl.text = next;
+          widget.onTunnelUpdated(next);
+        }
+      } else if (_tunnelState != 'Connected' && _urlCtrl.text.isNotEmpty) {
+        _urlCtrl.clear();
+        widget.onTunnelUpdated('');
+      }
+      if (installed is bool) _installed = installed;
+      if (guide is String) _installGuide = guide;
+      if (guide is Map && guide['instructions'] is String) {
+        _installGuide = guide['instructions'] as String;
+      }
+      switch (_tunnelState) {
+        case 'Connected':
+          _statusMsg = data['http_health_verified'] == true
+              ? 'Backend reachable through the tunnel (HTTPS). Pin authentication not verified here.'
+              : 'Tunnel URL registered. HTTPS reachability and pin authentication are not verified here.';
+        case 'Starting':
+          _statusMsg = 'Tunnel starting; waiting for the backend HTTPS check.';
+          if (error != null) _statusMsg = '$error $_statusMsg';
+        case 'Reconnecting':
+          _statusMsg = error == null
+              ? 'Tunnel reconnecting; waiting for the backend HTTPS check.'
+              : '$error Retrying the tunnel.';
+        case 'Error':
+          _statusMsg = error ?? 'Tunnel startup failed. Check the SecureLink backend logs.';
+        case 'Offline':
+          _statusMsg = 'Tunnel is offline.';
+      }
+    });
+    _statusTimer?.cancel();
+    if (_tunnelState == 'Starting' || _tunnelState == 'Reconnecting') {
+      _validationDeadline ??= DateTime.now().add(const Duration(minutes: 2));
+      if (DateTime.now().isBefore(_validationDeadline!)) {
+        _statusTimer = Timer(const Duration(seconds: 2), _refreshFromServer);
+      } else {
+        setState(() => _statusMsg = '$_statusMsg Verification hasn’t finished. Refresh to check again.');
+      }
+    } else {
+      _validationDeadline = null;
+    }
+  }
+
   Future<void> _refreshFromServer() async {
+    if (!mounted || _isRefreshing || _isActionInProgress) return;
     setState(() => _isRefreshing = true);
     try {
-      final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
-      final req = await client.getUrl(Uri.parse('http://127.0.0.1:8080/api/cloud-tunnel'));
-      final res = await req.close();
-      if (res.statusCode == 200) {
-        final body = await res.transform(utf8.decoder).join();
-        final json = jsonDecode(body);
-        if (mounted) {
-          setState(() {
-            if (json['cloud_tunnel_url'] != null) {
-              final t = (json['cloud_tunnel_url'] as String).trim();
-              _urlCtrl.text = t;
-              widget.onTunnelUpdated(t);
-            }
-            if (json['state'] != null) {
-              _tunnelState = json['state'] as String;
-            }
-            if (json['is_installed'] != null) {
-              _installed = json['is_installed'] == true;
-            }
-            if (json['install_instructions'] != null) {
-              _installGuide = json['install_instructions'] as String;
-            }
-          });
-        }
+      final data = await _readTunnelStatus();
+      if (mounted && !_isActionInProgress) _applyTunnelStatus(data);
+    } on Object catch (error) {
+      if (!mounted || _isActionInProgress) return;
+      final detail = error is HttpException ? ' (' + error.message + ')' : '';
+      setState(() {
+        _statusMsg = 'Could not read tunnel status from the local backend$detail.';
+      });
+      final deadline = _validationDeadline;
+      if (deadline != null && DateTime.now().isBefore(deadline)) {
+        _statusTimer?.cancel();
+        _statusTimer = Timer(const Duration(seconds: 2), _refreshFromServer);
       }
-    } catch (e) {
-      if (mounted) setState(() => _statusMsg = 'Error reaching server: $e');
     } finally {
       if (mounted) setState(() => _isRefreshing = false);
     }
   }
 
   Future<void> _startTunnel() async {
+    if (!mounted || _isActionInProgress || _isRefreshing) return;
+    _statusTimer?.cancel();
+    _validationDeadline = null;
     setState(() {
       _isActionInProgress = true;
-      _statusMsg = 'Launching cloudflared Quick Tunnel...';
+      _statusMsg = 'Requesting local backend startup check...';
     });
     try {
-      final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
-      final req = await client.postUrl(Uri.parse('http://127.0.0.1:8080/api/cloud-tunnel/start'));
-      final res = await req.close();
-      final body = await res.transform(utf8.decoder).join();
-      final json = jsonDecode(body);
-      if (mounted) {
-        setState(() {
-          if (json['cloud_tunnel_url'] != null) {
-            _urlCtrl.text = json['cloud_tunnel_url'] as String;
-            widget.onTunnelUpdated(_urlCtrl.text);
-          }
-          if (json['state'] != null) {
-            _tunnelState = json['state'] as String;
-          }
-          _statusMsg = json['message'] ?? 'Tunnel started successfully!';
-        });
-      }
-    } catch (e) {
-      if (mounted) setState(() => _statusMsg = 'Failed to start tunnel: $e');
+      final data = await _readTunnelStatus(start: true);
+      if (mounted) _applyTunnelStatus(data);
+    } on Object catch (error) {
+      if (!mounted) return;
+      final detail = error is HttpException ? ' (' + error.message + ')' : '';
+      setState(() {
+        _statusMsg = 'Local backend did not confirm tunnel startup$detail. Refresh status before retrying.';
+      });
     } finally {
       if (mounted) setState(() => _isActionInProgress = false);
-      _refreshFromServer();
     }
   }
 
   Future<void> _stopTunnel() async {
+    _statusTimer?.cancel();
+    _validationDeadline = null;
     setState(() {
       _isActionInProgress = true;
       _statusMsg = 'Stopping cloudflared process...';
@@ -3031,7 +3110,7 @@ class _CloudflareTunnelDialogState extends State<_CloudflareTunnelDialog> {
         widget.onTunnelUpdated(text);
         if (mounted) {
           setState(() {
-            _statusMsg = 'Saved & broadcasted to fleet & mobile apps!';
+            _statusMsg = 'Tunnel URL saved. HTTPS reachability and pin authentication are not verified here.';
             _tunnelState = 'Connected';
           });
         }
@@ -3227,7 +3306,7 @@ class _CloudflareTunnelDialogState extends State<_CloudflareTunnelDialog> {
                       ),
                     ] else ...[
                       ElevatedButton.icon(
-                        onPressed: _isActionInProgress ? null : _startTunnel,
+                        onPressed: (_isActionInProgress || _isRefreshing) ? null : _startTunnel,
                         icon: _isActionInProgress
                             ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                             : const Icon(Icons.play_arrow_rounded, size: 15),
@@ -8381,7 +8460,65 @@ class _PinSetupDialogState extends State<_PinSetupDialog> with SingleTickerProvi
     } catch (_) {}
   }
 
-  Future<void> _connectUsbPort(String port) async {
+  Future<void> _choosePinToRevoke() async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
+    try {
+      final listRequest = await client.getUrl(Uri.parse('http://127.0.0.1:8080/api/devices/paired'));
+      final listResponse = await listRequest.close();
+      final result = jsonDecode(await listResponse.transform(utf8.decoder).join()) as Map<String, dynamic>;
+      final pins = (result['devices'] as List? ?? [])
+          .map((device) => device['device_id'] as String)
+          .toList();
+      if (!mounted) return;
+      if (pins.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No enrolled pins.')));
+        return;
+      }
+      final selected = await showDialog<String>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('Choose a pin to revoke'),
+          children: [
+            for (final pin in pins)
+              SimpleDialogOption(onPressed: () => Navigator.pop(ctx, pin), child: Text(pin)),
+          ],
+        ),
+      );
+      if (!mounted || selected == null) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Revoke access for $selected?'),
+          content: const Text('The pin will no longer connect to this school. Incident history stays. To reuse the pin here, enroll it again over USB.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Revoke access')),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+      final uri = Uri.parse('http://127.0.0.1:8080/api/pin/${Uri.encodeComponent(selected)}/revoke');
+      final request = await client.postUrl(uri);
+      ServerManager.authorizeLocalEnrollment(request);
+      final response = await request.close();
+      await response.drain<void>();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(response.statusCode == 200
+            ? 'Access revoked for $selected.'
+            : 'Could not revoke access. Use the desktop app that started the server.'),
+      ));
+      await _pollUsbStatus();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not reach the SecureLink registry.')));
+      }
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<void> _connectUsbPort(String port, {bool enroll = false}) async {
     setState(() {
       _isConnectingUsb = true;
       _usbError = null;
@@ -8402,7 +8539,8 @@ class _PinSetupDialogState extends State<_PinSetupDialog> with SingleTickerProvi
       final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
       final req = await client.postUrl(Uri.parse('http://127.0.0.1:8080/api/usb/connect'));
       req.headers.contentType = ContentType.json;
-      req.write(jsonEncode({'port': port}));
+      if (enroll) ServerManager.authorizeLocalEnrollment(req);
+      req.write(jsonEncode({'port': port, if (enroll) 'enroll': true}));
       final resp = await req.close();
       final body = await resp.transform(utf8.decoder).join();
 
@@ -8446,7 +8584,7 @@ class _PinSetupDialogState extends State<_PinSetupDialog> with SingleTickerProvi
           });
         }
       } else {
-        final errMsg = data['message'] as String? ?? 'Failed to open $port (HTTP ${resp.statusCode}: $body)';
+        final errMsg = data['message'] as String? ?? data['detail'] as String? ?? 'Unable to open $port';
         if (mounted) {
           setState(() {
             _usbError = errMsg;
@@ -8572,6 +8710,7 @@ class _PinSetupDialogState extends State<_PinSetupDialog> with SingleTickerProvi
     try {
       final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
       final req = await client.postUrl(Uri.parse('http://127.0.0.1:8080/api/pairing-code/generate'));
+      ServerManager.authorizeLocalEnrollment(req);
       final resp = await req.close();
       if (resp.statusCode == 200) {
         final body = await resp.transform(utf8.decoder).join();
@@ -8723,6 +8862,7 @@ class _PinSetupDialogState extends State<_PinSetupDialog> with SingleTickerProvi
       final client = HttpClient();
       client.connectionTimeout = const Duration(seconds: 30);
       final req = await client.postUrl(Uri.parse('http://127.0.0.1:8080/api/provision-pin'));
+      ServerManager.authorizeLocalEnrollment(req);
       req.headers.contentType = ContentType.json;
 
       String srvIp = _serverIpController.text.trim();
@@ -8984,8 +9124,8 @@ class _PinSetupDialogState extends State<_PinSetupDialog> with SingleTickerProvi
     final stages = (_usbStatus?['stages'] as Map<String, dynamic>?) ?? {};
     final isOnline = _usbStatus?['is_online'] == true;
     final serialPortOpen = _usbStatus?['serial_port_open'] == true;
-    final devId = _usbStatus?['device_id'] as String? ?? 'PIN-F360';
-    final port = _usbStatus?['port'] as String? ?? (_selectedPort ?? 'COM4');
+    final devId = _usbStatus?['device_id'] as String? ?? 'Unknown';
+    final port = _usbStatus?['port'] as String? ?? (_selectedPort ?? 'No port selected');
     final batt = _usbStatus?['battery'] as int? ?? -1;
     final battMv = _usbStatus?['battery_mv'] as int? ?? -1;
     final micInitialized = _usbStatus?['mic_initialized'] == true;
@@ -9006,10 +9146,19 @@ class _PinSetupDialogState extends State<_PinSetupDialog> with SingleTickerProvi
     final audioBytes = _usbStatus?['accumulated_bytes'] as int? ?? 0;
     final lastHb = _usbStatus?['last_heartbeat_sec_ago'] as num? ?? -1.0;
     final authError = _usbStatus?['auth_error'] as String?;
+    final canAddPin = !isOnline && (authError == 'UNREGISTERED_DEVICE' || authError == 'REVOKED');
     final lastOpenError = _usbStatus?['last_open_error'] as String?;
     final lastError = _usbStatus?['last_error'] as String?;
     final connectionState = (_usbStatus?['connection_state'] as String?) ?? (isOnline ? 'ONLINE' : (serialPortOpen ? 'PORT OPEN' : 'OFFLINE'));
-    final displayError = _usbError ?? lastOpenError ?? lastError ?? authError;
+    final String? displayError = _usbError ??
+        (canAddPin
+            ? 'This pin is not enrolled. Choose Add Pin to approve it.'
+            : lastOpenError != null &&
+                    RegExp(r'denied|busy|permission', caseSensitive: false).hasMatch(lastOpenError)
+                ? 'The USB port is busy or unavailable. Close other serial apps and try again.'
+                : lastError?.contains('Handshake timeout') == true
+                    ? 'The pin did not respond. Check the cable and selected port.'
+                    : lastOpenError ?? lastError ?? authError);
 
     Color stateColor;
     switch (connectionState) {
@@ -9284,7 +9433,9 @@ class _PinSetupDialogState extends State<_PinSetupDialog> with SingleTickerProvi
               ElevatedButton.icon(
                 onPressed: _isConnectingUsb || _selectedPort == null || (!ServerManager.hasUsbConnectRoute && !isOnline && !serialPortOpen)
                     ? null
-                    : () => (isOnline || serialPortOpen) ? _disconnectUsbPort() : _connectUsbPort(_selectedPort!),
+                    : () => (isOnline || serialPortOpen)
+                        ? _disconnectUsbPort()
+                        : _connectUsbPort(_selectedPort!, enroll: canAddPin),
                 icon: _isConnectingUsb
                     ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                     : Icon((isOnline || serialPortOpen) ? Icons.link_off_rounded : Icons.link_rounded, size: 16),
@@ -9292,7 +9443,7 @@ class _PinSetupDialogState extends State<_PinSetupDialog> with SingleTickerProvi
                     ? ((isOnline || serialPortOpen) ? 'Disconnecting...' : 'Connecting...')
                     : (!ServerManager.hasUsbConnectRoute && !isOnline && !serialPortOpen
                         ? 'Connect (Version Mismatch)'
-                        : ((isOnline || serialPortOpen) ? 'Disconnect' : 'Connect'))),
+                        : ((isOnline || serialPortOpen) ? 'Disconnect' : (canAddPin ? 'Add Pin' : 'Connect')))),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: (!ServerManager.hasUsbConnectRoute && !isOnline && !serialPortOpen)
                       ? Colors.grey.shade700
@@ -9314,6 +9465,14 @@ class _PinSetupDialogState extends State<_PinSetupDialog> with SingleTickerProvi
             ],
           ),
 
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _choosePinToRevoke,
+              icon: const Icon(Icons.link_off_rounded, size: 16),
+              label: const Text('Revoke pin access'),
+            ),
+          ),
           const SizedBox(height: 18),
 
           // 9-STAGE PIPELINE TITLE

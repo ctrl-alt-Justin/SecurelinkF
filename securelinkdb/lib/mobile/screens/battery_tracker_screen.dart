@@ -34,9 +34,9 @@ class _BatteryTrackerScreenState extends State<BatteryTrackerScreen> {
     return list;
   }
 
-  double get _fleetAverageBattery {
+  double? get _fleetAverageBattery {
     final pool = _targetPool.where((d) => d.isBatteryValid).toList();
-    if (pool.isEmpty) return 0.0;
+    if (pool.isEmpty) return null;
     final total = pool.fold<int>(0, (sum, d) => sum + d.battery);
     return total / pool.length;
   }
@@ -107,10 +107,10 @@ class _BatteryTrackerScreenState extends State<BatteryTrackerScreen> {
                           width: 68,
                           height: 68,
                           child: CircularProgressIndicator(
-                            value: hasDevices ? (avgBatt / 100.0).clamp(0.0, 1.0) : 0.0,
+                            value: avgBatt == null ? 0.0 : (avgBatt / 100.0).clamp(0.0, 1.0),
                             strokeWidth: 6,
                             backgroundColor: Colors.white.withValues(alpha: 0.08),
-                            color: !hasDevices
+                            color: avgBatt == null
                                 ? Colors.white24
                                 : avgBatt <= 20
                                     ? MobileDesignSystem.statusDanger
@@ -123,7 +123,7 @@ class _BatteryTrackerScreenState extends State<BatteryTrackerScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              hasDevices ? '${avgBatt.round()}%' : '--',
+                              avgBatt == null ? '--' : '${avgBatt.round()}%',
                               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Colors.white),
                             ),
                             Text(
@@ -140,17 +140,17 @@ class _BatteryTrackerScreenState extends State<BatteryTrackerScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Active Fleet Lifespan',
+                            'Fleet battery',
                             style: TextStyle(color: Colors.white.withValues(alpha: 0.55), fontSize: 11),
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            hasDevices ? '~6 to 8 Hours Continuous' : 'Awaiting Connected Pins',
+                            avgBatt == null ? 'Battery unknown' : 'Reported battery',
                             style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700),
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            '160MHz Balanced Low-Power VAD (~45mA Standby)',
+                            'Runtime has not been measured',
                             style: TextStyle(color: MobileDesignSystem.primaryGreenMint.withValues(alpha: 0.85), fontSize: 10),
                           ),
                         ],
@@ -261,7 +261,7 @@ class _BatteryTrackerScreenState extends State<BatteryTrackerScreen> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Real battery life percentages and estimated runtimes will update continuously once smart pins connect to this server.',
+                    'Battery percentages appear when a badge reports them.',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 11.5, height: 1.4),
                   ),
@@ -343,7 +343,7 @@ class _BatteryTrackerScreenState extends State<BatteryTrackerScreen> {
                                 ),
                               ),
                               Text(
-                                dev.estRuntime,
+                                'Runtime unknown',
                                 style: TextStyle(color: Colors.white.withValues(alpha: 0.45), fontSize: 10, fontWeight: FontWeight.w600),
                               ),
                             ],
@@ -357,7 +357,7 @@ class _BatteryTrackerScreenState extends State<BatteryTrackerScreen> {
                       ClipRRect(
                         borderRadius: BorderRadius.circular(10),
                         child: LinearProgressIndicator(
-                          value: (dev.battery.clamp(0, 100)) / 100.0,
+                          value: dev.isBatteryValid ? dev.battery / 100.0 : 0.0,
                           minHeight: 8,
                           backgroundColor: Colors.white.withValues(alpha: 0.06),
                           valueColor: AlwaysStoppedAnimation<Color>(dev.batteryColor),
@@ -376,10 +376,10 @@ class _BatteryTrackerScreenState extends State<BatteryTrackerScreen> {
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            _specMetric('Voltage', '${dev.voltageEstimate}V'),
+                            _specMetric('Voltage', dev.batteryMv > 0 ? '${(dev.batteryMv / 1000).toStringAsFixed(2)} V' : 'Unknown'),
                             _specMetric('Hardware', 'ESP32S3'),
-                            _specMetric('Wi-Fi RSSI', '${dev.rssi} dBm'),
-                            _specMetric('Power Health', dev.isLowBattery ? 'Low Battery' : 'Optimal'),
+                            _specMetric('Signal RSSI', dev.online || dev.bleProximity ? '${dev.rssi} dBm' : 'Unknown'),
+                            _specMetric('Battery status', !dev.isBatteryValid ? 'Unknown' : (dev.isLowBattery ? 'Low' : 'Reported')),
                           ],
                         ),
                       ),

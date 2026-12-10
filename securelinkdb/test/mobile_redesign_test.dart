@@ -112,12 +112,13 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('SecureLink'), findsOneWidget);
     expect(find.text('Dashboard connected'), findsOneWidget);
-    expect(find.text('PIN-F360 • WI-FI LAN'), findsOneWidget);
-    expect(find.text('16kHz PDM • SPEEX VAD • OV3660 STANDBY'), findsOneWidget);
+    expect(find.text('PIN-F360 • WI-FI TO HUB'), findsOneWidget);
+    expect(find.textContaining('BLE not connected • Wi-Fi joined • App hub: local'), findsOneWidget);
     expect(find.text('LISTENING'), findsOneWidget);
     expect(find.text('MUTE PIN MIC'), findsOneWidget);
     // Real telemetry battery == -1 -> must not show fake 88% or '--%'
     expect(find.text('88%'), findsNothing);
+    expect(find.text('Unknown'), findsOneWidget);
     expect(find.text('-1%'), findsNothing);
 
     // Pipeline readiness strip & bottom navigation bar
@@ -259,7 +260,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('Dashboard connected'), findsOneWidget);
-    expect(find.text('PIN-F360 • WI-FI TUNNEL'), findsOneWidget);
+    expect(find.textContaining('App hub: remote'), findsOneWidget);
     expect(find.text('LISTENING'), findsOneWidget);
     expect(find.text('No alerts to show'), findsOneWidget);
   });
@@ -296,9 +297,10 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('Dashboard offline'), findsOneWidget);
-    expect(find.text('PIN-F360 • BLE OFFLINE'), findsOneWidget);
-    expect(find.text('OFFLINE MODE • RECORDING READY'), findsOneWidget);
+    expect(find.text('PIN-F360 • BLUETOOTH CONNECTED'), findsOneWidget);
+    expect(find.text('HUB STATUS UNKNOWN'), findsOneWidget);
     expect(find.text('82%'), findsOneWidget);
+    expect(find.textContaining('BLE connected • Wi-Fi unknown • App hub: disconnected'), findsOneWidget);
     expect(find.text('MUTE PIN MIC'), findsOneWidget);
 
     // Mute over BLE while server is offline
@@ -306,7 +308,7 @@ void main() {
     await pumpTransition(tester);
     expect(lastBleMuteCommand, isTrue);
     expect(ble.isConnectedPinMuted, isTrue);
-    expect(find.text('MIC MUTED • OFFLINE MODE'), findsOneWidget);
+    expect(find.text('MIC MUTED'), findsOneWidget);
     expect(find.text('MIC MUTED • TAP TO UNMUTE'), findsOneWidget);
 
     // Unmute over BLE while server is offline
@@ -314,7 +316,7 @@ void main() {
     await pumpTransition(tester);
     expect(lastBleMuteCommand, isFalse);
     expect(ble.isConnectedPinMuted, isFalse);
-    expect(find.text('OFFLINE MODE • RECORDING READY'), findsOneWidget);
+    expect(find.text('HUB STATUS UNKNOWN'), findsOneWidget);
 
     // Jump to Network tab and inspect Connected BLE Pin Control Card
     await tester.tap(find.byIcon(Icons.settings_outlined));

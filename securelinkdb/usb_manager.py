@@ -91,10 +91,14 @@ class USBDeviceManager:
         on_audio_complete: Optional[Callable[[str, bytes], None]] = None,
         verify_credential_fn: Optional[Callable[[str], bool]] = None,
         on_snapshot_received: Optional[Callable[[str, bytes], None]] = None,
+        enroll_credential_fn: Optional[Callable[[str, str, str], tuple]] = None,
     ):
         self.on_device_update = on_device_update
         self.on_audio_complete = on_audio_complete
         self.verify_credential_fn = verify_credential_fn
+        self.enroll_credential_fn = enroll_credential_fn
+        self._pending_enroll = False
+        self._enroll_deadline = 0.0
         self.on_snapshot_received = on_snapshot_received
 
         self.serial_port: Optional[serial.Serial] = None
@@ -295,6 +299,7 @@ class USBDeviceManager:
         logger.info("USB Device Manager stopped.")
 
     def _close_serial(self, reason: str = "Disconnected"):
+        self._enroll_deadline = 0.0
         if self.serial_port:
             try:
                 self.serial_port.close()
@@ -342,7 +347,7 @@ class USBDeviceManager:
                 logger.error(f"Error invoking on_device_update: {e}")
         logger.info(f"USB Device '{old_id}' marked OFFLINE ({reason}).")
 
-    def connect(self, port: str, timeout: float = 3.0) -> tuple:
+    def connect(self, port: str, timeout: float = 3.0, *, enroll: bool = False) -> tuple:
         """
         Manually requests connection to a specific port.
         Safely restarts the worker thread if stopped, delegates port opening
@@ -355,6 +360,7 @@ class USBDeviceManager:
             self.last_error = None
             self.port_event.clear()
             self.pending_disconnect_request = False
+            self._pending_enroll = enroll
             self.pending_port_request = port
 
             # 1. If worker thread is not running or thread dead, start/restart it
@@ -389,6 +395,7 @@ class USBDeviceManager:
 
             self.disconnect_event.clear()
             self.pending_port_request = None
+            self._pending_enroll = False
             self.pending_disconnect_request = True
 
         if not self.disconnect_event.wait(timeout=timeout):
@@ -504,7 +511,7 @@ class USBDeviceManager:
                 port.write(payload.encode("utf-8"))
                 if hasattr(port, "flush"):
                     port.flush()
-                logger.info(f"[USB-TX] {payload.strip()}")
+                logger.info("[USB-TX] %s", "provisioning payload (redacted)" if payload.lstrip().startswith("{") else payload.strip())
                 return True
             except Exception as e:
                 logger.error(f"[USB-ERR] Failed to write USB command '{payload.strip()}': {e}")
@@ -576,6 +583,8 @@ class USBDeviceManager:
                 disconnect_requested = self.pending_disconnect_request
                 self.pending_disconnect_request = False
                 target = self.pending_port_request
+                enroll = self._pending_enroll
+                self._pending_enroll = False
                 self.pending_port_request = None
 
             # 1. Handle pending disconnect request from caller safely in worker thread
@@ -596,7 +605,8 @@ class USBDeviceManager:
                 self._expected_pin = None
                 self._paused = False
                 self._manual_port = True
-                self._open_port(target)
+                opened = self._open_port(target)
+                self._enroll_deadline = time.monotonic() + HANDSHAKE_TIMEOUT_SEC if enroll and opened else 0.0
                 self.port_event.set()
                 if not self.serial_port:
                     time.sleep(0.5)
@@ -798,6 +808,15 @@ class USBDeviceManager:
                     logger.error(f"Credential check failed: {e}")
                     is_valid = False
                     err_reason = "AUTH_EXCEPTION"
+            approved_enrollment = self._enroll_deadline > time.monotonic()
+            self._enroll_deadline = 0.0
+            if (not is_valid and err_reason in ("UNREGISTERED_DEVICE", "REVOKED")
+                    and approved_enrollment and self.enroll_credential_fn):
+                try:
+                    is_valid, err_reason = self.enroll_credential_fn(dev_id, mac, fw)
+                except (OSError, RuntimeError, ValueError):
+                    logger.exception("Unable to save USB enrollment")
+                    is_valid, err_reason = False, "REGISTRY_WRITE_FAILED"
             if is_valid and self._expected_pin and identity != self._expected_pin:
                 is_valid, err_reason = False, "UNEXPECTED_PIN"
 
@@ -1085,8 +1104,7 @@ class USBDeviceManager:
         now_str = time.strftime("%H:%M:%S")
         runtime_str = "--"
         if self.battery >= 0:
-            rem_mins = int((self.battery / 100.0) * 315)
-            runtime_str = f"{rem_mins // 60}h {rem_mins % 60:02d}m"
+            runtime_str = "Unknown"
 
         dev_dict = {
             "id": self.device_id or "PIN-001",

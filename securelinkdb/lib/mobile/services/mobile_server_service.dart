@@ -335,10 +335,10 @@ class MobileServerService extends ChangeNotifier {
 
   DeviceStatus? get primaryConnectedPin {
     for (final dev in pairedDevices) {
-      if (dev.online) return dev;
+      if (dev.hasDirectHubConnection && _isConnected) return dev;
     }
     for (final dev in _devices.values) {
-      if (dev.online) return dev;
+      if (dev.hasDirectHubConnection && _isConnected) return dev;
     }
     return null;
   }
@@ -818,7 +818,18 @@ class MobileServerService extends ChangeNotifier {
           final decoded = jsonDecode(cachedDevsJson) as Map<String, dynamic>;
           decoded.forEach((k, v) {
             final dev = DeviceStatus.fromJson(v as Map<String, dynamic>);
-            _devices[k.toUpperCase()] = dev;
+            _devices[k.toUpperCase()] = dev.copyWith(
+              online: false,
+              directOnline: false,
+              relayOnline: false,
+              bleProximity: false,
+              battery: -1,
+              batteryMv: -1,
+              state: 'STANDBY',
+              lastSeen: 'Unknown',
+              estRuntime: '--',
+              connectionSource: 'UNKNOWN',
+            );
           });
         } catch (_) {}
       }
@@ -829,7 +840,7 @@ class MobileServerService extends ChangeNotifier {
           _devices[pid] = DeviceStatus(
             id: pid,
             online: false,
-            battery: 100,
+            battery: -1,
             state: 'STANDBY',
             network: _checkpoints.isNotEmpty ? _checkpoints.first.ssid : 'Campus Wi-Fi',
             lastSeen: 'Paired Pin',
@@ -1141,7 +1152,23 @@ class MobileServerService extends ChangeNotifier {
   // --------------------------------------------------------------------------
   // WEBSOCKET LIFECYCLE & LOCAL-FIRST/REMOTE-FALLBACK CONNECTION ARCHITECTURE
   // --------------------------------------------------------------------------
+  void _invalidateHubDeviceStatus() {
+    _devices.updateAll((_, dev) {
+      if (!dev.directOnline && !dev.relayOnline) return dev;
+      return dev.copyWith(
+        online: false,
+        directOnline: false,
+        relayOnline: false,
+        state: 'STATUS UNKNOWN',
+        battery: -1,
+        batteryMv: -1,
+        connectionSource: 'UNKNOWN',
+      );
+    });
+  }
+
   void reconnect() {
+    _invalidateHubDeviceStatus();
     _channel?.sink.close();
     _pingTimer?.cancel();
     _reconnectTimer?.cancel();
@@ -1262,6 +1289,7 @@ class MobileServerService extends ChangeNotifier {
   }
 
   void _handleDisconnect(String reason) {
+    _invalidateHubDeviceStatus();
     _isConnected = false;
     _isConnecting = false;
     if (_connectionState != MobileConnectionState.authenticationFailed &&
@@ -1804,14 +1832,14 @@ class MobileServerService extends ChangeNotifier {
       if (res.statusCode == 200) {
         final setupDev = DeviceStatus(
           id: 'PIN-SETUP-AP',
-          online: true,
-          battery: 100,
+          online: false,
+          battery: -1,
           state: 'SETUP AP READY',
           network: 'SecureLink-Setup (192.168.4.1)',
           lastSeen: 'Captive Portal Detected',
           cpuMhz: 160,
           rssi: -35,
-          estRuntime: 'Setup Mode',
+          estRuntime: '--',
         );
         _devices['PIN-SETUP-AP'] = setupDev;
       }
@@ -1837,14 +1865,14 @@ class MobileServerService extends ChangeNotifier {
                 if (!_devices.containsKey(pinId)) {
                   _devices[pinId] = DeviceStatus(
                     id: pinId,
-                    online: true,
-                    battery: 95,
-                    state: 'VAD ARMED',
+                    online: false,
+                    battery: -1,
+                    state: 'DISCOVERED ON LAN',
                     network: 'Campus Wi-Fi ($pinIp)',
                     lastSeen: 'Direct LAN Broadcast',
                     cpuMhz: 160,
                     rssi: -55,
-                    estRuntime: '5h 30m',
+                    estRuntime: '--',
                   );
                   notifyListeners();
                 }
@@ -1923,33 +1951,25 @@ class MobileServerService extends ChangeNotifier {
         ? battery
         : (existing != null && existing.battery >= 0 ? existing.battery : -1);
 
-    String runtimeStr = '--';
-    if (bat >= 0) {
-      final remMins = (bat / 100.0) * 315;
-      final hours = remMins ~/ 60;
-      final mins = (remMins % 60).toInt();
-      runtimeStr = '${hours}h ${mins.toString().padLeft(2, '0')}m';
-    }
-
-    final bool isDirect = existing?.directOnline ?? (existing?.online == true && existing?.connectionSource == 'ESP32_DIRECT');
+    final bool isDirect = _isConnected && (existing?.hasDirectHubConnection ?? false);
     final int mv = (batteryMv != null && batteryMv > 0)
         ? batteryMv
         : (existing != null && existing.batteryMv > 0 ? existing.batteryMv : -1);
 
     _devices[cleanId] = DeviceStatus(
       id: cleanId,
-      online: true, // Reachable and active right now via BLE link
+      online: isDirect, // A nearby BLE pin does not prove a hub connection.
       directOnline: isDirect,
-      relayOnline: true,
+      relayOnline: isDirect && (existing?.relayOnline ?? false),
       battery: bat,
       batteryMv: mv,
-      state: existing?.state ?? 'VAD ARMED',
-      network: isDirect ? (existing?.network ?? 'Campus Wi-Fi') : 'BLE Audio Bridge',
-      lastSeen: isDirect ? (existing?.lastSeen ?? 'Active') : 'Active over BLE',
+      state: isDirect ? (existing?.state ?? 'Unknown') : 'BLE CONNECTED',
+      network: isDirect ? (existing?.network ?? 'Unknown') : 'Bluetooth only',
+      lastSeen: isDirect ? (existing?.lastSeen ?? 'Unknown') : 'Unknown',
       cpuMhz: existing?.cpuMhz ?? 160,
       rssi: rssi,
-      estRuntime: runtimeStr,
-      connectionSource: isDirect ? 'ESP32_DIRECT' : 'MOBILE_BLE_RELAY',
+      estRuntime: '--',
+      connectionSource: isDirect ? existing?.connectionSource : 'BLE_LOCAL',
       bleProximity: true,
       relayedBy: _mobileId,
       lastBleSeen: 'Active over BLE just now',
@@ -2040,7 +2060,7 @@ class MobileServerService extends ChangeNotifier {
         relayOnline: false,
         bleProximity: false,
         online: stillDirect,
-        connectionSource: stillDirect ? 'ESP32_DIRECT' : null,
+        connectionSource: stillDirect ? existing.connectionSource : 'UNKNOWN',
         lastBleSeen: 'BLE Disconnected',
       );
       notifyListeners();

@@ -12,6 +12,7 @@
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <esp_mac.h>
+#include <esp_system.h>
 #include "esp_camera.h"
 #include <BLEDevice.h>
 #include <BLEServer.h>
@@ -28,6 +29,8 @@ static uint32_t totalStreamBytes = 0;
 static unsigned long lastUsbHeartbeatMs = 0;
 static unsigned long lastUsbPongMs = 0;
 static bool usbStreamActive = false;
+static bool snapshotRequestedViaUsb = false;
+void startNextWifiConnect();
 static bool usbStreamInterrupted = false;
 
 // --- BLE WI-FI PROVISIONING STATE & GLOBALS (Arduino-ESP32 Built-in BLEDevice.h) ---
@@ -1272,6 +1275,9 @@ String currentIncidentPath = "";
 bool isUploadingArchive = false;
 File uploadFile;
 String uploadFilePath = "";
+String archiveAwaitingReceipt = "";
+bool archiveReceiptCapable = false;
+unsigned long archiveReceiptStartedMs = 0;
 
 // --- CAMERA PIN DEFINITIONS (XIAO ESP32S3 Sense) ---
 #define PWDN_GPIO_NUM     -1
@@ -1642,6 +1648,7 @@ void captureIncidentSnapshot() {
 void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
     switch (type) {
         case WStype_CONNECTED:
+            archiveReceiptCapable = false;
             websocketConnected = true;
             wsConnectedAtMs = millis();
             wsConsecutiveDisconnects = 0;
@@ -1689,7 +1696,20 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
                 lastServerPongMs = millis();
                 String msg = String((char*)payload);
                 String msgType = extractJsonField(msg, "type");
-                if (msg == "TRIGGER:DANGER" || msg == "CMD:CAPTURE_SNAPSHOT") {
+                if (msg == "CONFIG:ARCHIVE_RECEIPT:2") {
+                    archiveReceiptCapable = serverAuthenticated;
+                } else if (msg.startsWith("ARCHIVE_V2_ACK:")) {
+                    String receivedPath = msg.substring(15);
+                    if (serverAuthenticated && archiveAwaitingReceipt.length() > 0 &&
+                        receivedPath == archiveAwaitingReceipt) {
+                        if (LittleFS.remove(archiveAwaitingReceipt)) {
+                            refreshOfflineFileCount();
+                            Serial.printf("[INC] Hub receipt verified. Synced: %s\n", archiveAwaitingReceipt.c_str());
+                        }
+                        archiveAwaitingReceipt = "";
+                    }
+                } else if (msg == "TRIGGER:DANGER" || msg == "CMD:CAPTURE_SNAPSHOT") {
+                    snapshotRequestedViaUsb = false;
                     Serial.println("[CAM] Speech evaluated as DANGER! Capturing camera snapshot...");
                     captureIncidentSnapshot();
                 } else if (msg.startsWith("CONFIG:BUFFER:")) {
@@ -2445,68 +2465,25 @@ void discoverCheckpoint() {
     }
 }
 
-// Ensure space exists before local recording: deletes oldest timestamped incident
-void enforceFreeSpace() {
-    if (!fsReady) return;
-    if (!isOfflineRecording && offlineIncidentFile) {
-        offlineIncidentFile.close();
+// Preserve completed but unacknowledged clips even when flash is full.
+String nextOfflineIncidentPath() {
+    if (!fsReady) return "";
+    if (LittleFS.totalBytes() - LittleFS.usedBytes() < 400000) {
+        static unsigned long lastWarningMs = 0;
+        if (lastWarningMs == 0 || millis() - lastWarningMs >= 5000) {
+            Serial.println("[FS-WARN] Offline storage full; queued clips kept for hub receipt.");
+            lastWarningMs = millis();
+        }
+        return "";
     }
-
-    const int maxIterations = 32;
-    for (int iter = 0; iter < maxIterations && (LittleFS.totalBytes() - LittleFS.usedBytes()) < 400000; iter++) {
-        File root = LittleFS.open("/");
-        if (!root || !root.isDirectory()) {
-            if (root) root.close();
-            break;
-        }
-        File file = root.openNextFile();
-        if (!file) {
-            root.close();
-            break;
-        }
-
-        String activeOfflinePath = offlineIncidentFile ? currentIncidentPath : "";
-        String activeUploadPath = uploadFile ? uploadFilePath : "";
-        String oldestFile = "";
-        unsigned long oldestTime = 0xFFFFFFFF;
-
-        while (file) {
-            String name = String(file.name());
-            String baseName = name.startsWith("/") ? name.substring(1) : name;
-            String candidatePath = "/" + baseName;
-            if ((baseName.startsWith("inc_") || baseName.startsWith("offline_inc_")) &&
-                baseName.endsWith(".pcm") &&
-                candidatePath != activeOfflinePath &&
-                candidatePath != activeUploadPath) {
-                int start = baseName.lastIndexOf('_') + 1;
-                int end = baseName.lastIndexOf('.');
-                if (start > 0 && end > start) {
-                    unsigned long t = strtoul(baseName.substring(start, end).c_str(), nullptr, 10);
-                    if (t < oldestTime) {
-                        oldestTime = t;
-                        oldestFile = candidatePath;
-                    }
-                }
-            }
-            File nextFile = root.openNextFile();
-            file.close();
-            file = nextFile;
-        }
-        root.close();
-
-        if (oldestFile != "") {
-            if (LittleFS.remove(oldestFile)) {
-                refreshOfflineFileCount();
-                Serial.println("[FS] Low space. Removed oldest file: " + oldestFile);
-                delay(2);
-            } else {
-                Serial.println("[FS-WARN] Failed to remove oldest file (stopping cleanup): " + oldestFile);
-                break;
-            }
-        } else {
-            break;
-        }
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const unsigned long randomA = (unsigned long)esp_random();
+        const unsigned long randomB = (unsigned long)esp_random();
+        char name[40];
+        snprintf(name, sizeof(name), "/inc_%08lx%08lx.pcm", randomA, randomB);
+        if (!LittleFS.exists(name)) return String(name);
     }
+    return "";
 }
 
 void closeArchiveUploadHandle(const char* reason) {
@@ -2521,6 +2498,14 @@ void closeArchiveUploadHandle(const char* reason) {
 }
 
 void processArchiveUpload() {
+    if (archiveAwaitingReceipt.length() > 0) {
+        if (ws.isConnected() && serverAuthenticated &&
+            (millis() - archiveReceiptStartedMs < 5000)) {
+            return;
+        }
+        // Drop only transient ACK state. The file is retried on this or a later socket.
+        archiveAwaitingReceipt = "";
+    }
     // Yield immediately whenever live VAD speech or streaming is active so archives never starve live audio
     if (micMuted || speechArmed || isStreaming || hasActiveStream) {
         if (isUploadingArchive) {
@@ -2528,8 +2513,10 @@ void processArchiveUpload() {
         }
         return;
     }
+    // Old hubs do not understand the durable receipt protocol.
+    if (!archiveReceiptCapable) return;
     // Only upload offline recordings when authenticated on Wi-Fi, idle (no live VAD/speech/stream), and flash is ready
-    if (!ws.isConnected() || !serverAuthenticated || usbAuthenticated || isStreaming || speechArmed || hasActiveStream || isOfflineRecording || !fsReady) return;
+    if (!ws.isConnected() || !serverAuthenticated || isStreaming || speechArmed || hasActiveStream || isOfflineRecording || !fsReady) return;
 
     if (!isUploadingArchive) {
         if (lastSpeechTime > 0 && (millis() - lastSpeechTime < 3000)) return;
@@ -2541,13 +2528,21 @@ void processArchiveUpload() {
         File file = root.openNextFile();
         while (file) {
             String name = String(file.name());
-            if (name.endsWith(".pcm")) {
+            if (name.endsWith(".pcm") && file.size() >= 4800 &&
+                file.size() <= 120UL * 32000UL && file.size() % 2 == 0 &&
+                (name.startsWith("inc_") || name.startsWith("/inc_") ||
+                 name.startsWith("offline_inc_") || name.startsWith("/offline_inc_"))) {
                 uploadFilePath = name.startsWith("/") ? name : ("/" + name);
                 file.close();
                 uploadFile = LittleFS.open(uploadFilePath, FILE_READ);
                 if (uploadFile) {
-                    isUploadingArchive = true;
-                    ws.sendTXT("ARCHIVE_START:" + uploadFilePath);
+                    isUploadingArchive = ws.sendTXT(
+                        "ARCHIVE_V2_START:" + uploadFilePath + ":" + String((unsigned long)uploadFile.size()));
+                    if (!isUploadingArchive) {
+                        closeArchiveUploadHandle();
+                        root.close();
+                        return;
+                    }
                     Serial.printf("[INC] Syncing stored incident: %s\n", uploadFilePath.c_str());
                     root.close();
                     return;
@@ -2585,14 +2580,10 @@ void processArchiveUpload() {
         String finishedPath = uploadFilePath;
         closeArchiveUploadHandle();
         if (finishedPath.length() > 0 && ws.isConnected() && serverAuthenticated) {
-            bool sentEnd = ws.sendTXT("ARCHIVE_END:" + finishedPath);
-            ws.loop();
-            if (sentEnd && ws.isConnected() && serverAuthenticated) {
-                LittleFS.remove(finishedPath);
-                refreshOfflineFileCount();
-                Serial.printf("[INC] Sync complete. Deleted: %s\n", finishedPath.c_str());
-            } else {
-                Serial.printf("[INC-WARN] ARCHIVE_END send unconfirmed for %s; retaining file for retry.\n", finishedPath.c_str());
+            archiveAwaitingReceipt = finishedPath;
+            archiveReceiptStartedMs = millis();
+            if (!ws.sendTXT("ARCHIVE_V2_END:" + finishedPath)) {
+                archiveAwaitingReceipt = "";
             }
         }
         lastArchiveChunkMs = 0;
@@ -2680,6 +2671,7 @@ void handleSerialCommands() {
             Serial.flush();
         } else if (line == "SL:TRIGGER:DANGER") {
             Serial.println("[USB] *** THREAT ALERT: TRIGGER DANGER DETECTED ***");
+            snapshotRequestedViaUsb = true;
             captureIncidentSnapshot();
         } else if (line.startsWith("SL:CONFIG:MAX_STREAM:")) {
             int sec = line.substring(21).toInt();
@@ -2712,6 +2704,18 @@ void handleSerialCommands() {
                 wifi_pass = n_pass;
                 server_host = n_server;
                 server_port = n_port;
+                if (n_pcode.length() == 6) {
+                    prefs.remove("token");
+                    pin_device_token = "";
+                    hasStoredCredentials = false;
+                    isDevicePaired = false;
+                }
+                cachedServerIP = "";
+                ws.disconnect();
+                hasPendingWsConnect = false;
+                if (bleProvisioningActive) startBleProvisioning(true);
+                WiFi.mode(WIFI_STA);
+                startNextWifiConnect();
                 Serial.println("{\"type\":\"ack\",\"cmd\":\"provision\",\"status\":\"success\"}");
             }
         }
@@ -2901,7 +2905,8 @@ void setup() {
         1
     );
     
-    if (LittleFS.begin(true)) {
+    // Never erase an existing backlog just because mounting failed.
+    if (LittleFS.begin(false)) {
         fsReady = true;
         refreshOfflineFileCount();
         Serial.printf("[FS] Flash mounted. Total: %u bytes, Used: %u bytes, Offline files: %d\n", 
@@ -3038,7 +3043,7 @@ void loop() {
     if (readySnapshotFb != nullptr && !(usbAuthenticated && usbStreamActive && (millis() - snapshotStartedAt < 2500))) {
         camera_fb_t* fb = readySnapshotFb;
         readySnapshotFb = nullptr;
-        if (usbAuthenticated) {
+        if (usbAuthenticated && (snapshotRequestedViaUsb || !(ws.isConnected() && serverAuthenticated))) {
             // USB Route: Framed SL:SNAP:<len>\n header followed by raw JPEG bytes
             if (fb != nullptr && fb->buf != nullptr && fb->len > 0) {
                 Serial.printf("SL:SNAP:%u\n", (unsigned int)fb->len);
@@ -3110,25 +3115,8 @@ void loop() {
         Serial.printf("[WIFI-EVT] Disconnected! Reason code: %d\n", lastWifiDisconnectReason);
     }
 
-    // --- USB-PRIORITY WIRELESS NETWORK MAINTENANCE ---
-    if (usbAuthenticated) {
-        triggerWsConnect = false;
-        wsDisconnectedSinceMs = 0;
-        wsWatchdogTrips = 0;
-        wsSendFailStreak = 0;
-        if (bleProvisioningActive) {
-            stopBleProvisioning();
-        }
-        if (ws.isConnected() || hasPendingWsConnect) {
-            ws.disconnect();
-            hasPendingWsConnect = false;
-            hasActiveStream = false;
-            websocketConnected = false;
-            serverAuthenticated = false;
-            wsConsecutiveDisconnects = 0;
-        }
-        closeArchiveUploadHandle();
-    } else {
+    // USB setup/fallback does not own the Wi-Fi connection lifecycle.
+    {
         if (hasPendingBleWrite) {
             processBleProvisioningLoop();
         }
@@ -3286,12 +3274,12 @@ void loop() {
         }
     }
 
-    // --- AUDIO STREAMING & RECORDING PIPELINE (USB PRIORITY WITH OFFLINE FALLBACK) ---
+    // --- AUDIO ROUTE LOCKED PER CLIP: AUTHENTICATED WI-FI, THEN USB, THEN LOCAL ---
     // TRIGGER STREAMING WHEN VOICE IS DETECTED (SUPPRESSED WHILE MIC IS MUTED)
     if (!micMuted && speechArmed) {
         lastSpeechTime = millis();
         if (!isStreaming) {
-            if (usbAuthenticated) {
+            if (usbAuthenticated && !(ws.isConnected() && serverAuthenticated)) {
                 isStreaming = true;
                 usbStreamActive = true;
                 usbStreamSeq++;
@@ -3323,9 +3311,8 @@ void loop() {
                     (unsigned int)(wifiPreRoll / 32), (unsigned int)wifiPreRoll, (unsigned long)WIFI_TAIL_PAD_MS);
             } else if (!usbAuthenticated && !wifiConnectInProgress && fsReady) {
                 closeArchiveUploadHandle();
-                enforceFreeSpace();
-                String candidatePath = "/inc_" + String(millis()) + ".pcm";
-                offlineIncidentFile = LittleFS.open(candidatePath, FILE_WRITE);
+                String candidatePath = nextOfflineIncidentPath();
+                if (candidatePath.length() > 0) offlineIncidentFile = LittleFS.open(candidatePath, FILE_WRITE);
                 if (offlineIncidentFile) {
                     currentIncidentPath = candidatePath;
                     isOfflineRecording = true;
@@ -3365,7 +3352,10 @@ void loop() {
             portEXIT_CRITICAL(&ringBufMux);
         }
 
-        bool maxStreamReached = (maxStreamDurationMs > 0 && streamStartMs > 0 && (millis() - streamStartMs >= maxStreamDurationMs));
+        // Leave room for the final ring-buffer drain below the hub's 120s archive cap.
+        bool maxStreamReached = streamStartMs > 0 &&
+            ((maxStreamDurationMs > 0 && millis() - streamStartMs >= maxStreamDurationMs) ||
+             (isOfflineRecording && millis() - streamStartMs >= 110000UL));
         const unsigned long activeSilenceTimeout = (hasActiveStream && !usbStreamActive)
             ? min(SILENCE_TIMEOUT, WIFI_SILENCE_TIMEOUT_MS)
             : SILENCE_TIMEOUT;
@@ -3402,11 +3392,9 @@ void loop() {
                     if (!sendOk && fsReady) {
                         closeArchiveUploadHandle();
                         if (!isOfflineRecording) {
-                            enforceFreeSpace();
-                            isOfflineRecording = true;
-                            char filename[40];
-                            snprintf(filename, sizeof(filename), "/offline_inc_%lu.pcm", (unsigned long)millis());
-                            offlineIncidentFile = LittleFS.open(filename, FILE_WRITE);
+                            currentIncidentPath = nextOfflineIncidentPath();
+                            if (currentIncidentPath.length() > 0) offlineIncidentFile = LittleFS.open(currentIncidentPath, FILE_WRITE);
+                            isOfflineRecording = bool(offlineIncidentFile);
                         }
                         if (offlineIncidentFile) {
                             offlineIncidentFile.write(streamTxBuf, chunk);
@@ -3510,11 +3498,9 @@ void loop() {
                         if (!sendOk && fsReady) {
                             closeArchiveUploadHandle();
                             if (!isOfflineRecording) {
-                                enforceFreeSpace();
-                                isOfflineRecording = true;
-                                char filename[40];
-                                snprintf(filename, sizeof(filename), "/offline_inc_%lu.pcm", (unsigned long)millis());
-                                offlineIncidentFile = LittleFS.open(filename, FILE_WRITE);
+                                currentIncidentPath = nextOfflineIncidentPath();
+                                if (currentIncidentPath.length() > 0) offlineIncidentFile = LittleFS.open(currentIncidentPath, FILE_WRITE);
+                                isOfflineRecording = bool(offlineIncidentFile);
                             }
                             if (offlineIncidentFile) {
                                 offlineIncidentFile.write(streamTxBuf, BATCH_SIZE);

@@ -32,7 +32,7 @@ class DeviceStatus {
     required this.lastSeen,
     this.cpuMhz = 160,
     this.rssi = -62,
-    this.estRuntime = '6h 30m',
+    this.estRuntime = '--',
     this.ipAddress,
     this.connectionSource,
     this.bleProximity = false,
@@ -53,19 +53,11 @@ class DeviceStatus {
       }
     }
 
-    String runtime = '--';
-    if (batt >= 0) {
-      final hours = (batt / 100.0 * 7.5);
-      final h = hours.floor();
-      final m = ((hours - h) * 60).round();
-      runtime = '${h}h ${m}m';
-    }
-
     final bool isOnline = json['online'] as bool? ?? false;
     final String? connSource = json['connection_source'] as String?;
     final bool bleProx = json['ble_proximity'] as bool? ?? false;
     final bool direct = json['direct_online'] as bool? ??
-        (connSource == 'ESP32_DIRECT' || (isOnline && connSource != 'MOBILE_BLE_RELAY'));
+        (isOnline && (connSource == 'ESP32_DIRECT' || connSource == 'USB'));
     final bool relay = json['relay_online'] as bool? ??
         (connSource == 'MOBILE_BLE_RELAY' || bleProx);
     final int mv = json['batteryMv'] as int? ?? json['battery_mv'] as int? ?? -1;
@@ -81,11 +73,11 @@ class DeviceStatus {
       battery: batt,
       batteryMv: mv,
       state: stateStr,
-      network: json['network'] as String? ?? 'Campus Wi-Fi',
-      lastSeen: json['lastSeen'] as String? ?? 'Just now',
+      network: json['network'] as String? ?? 'Unknown',
+      lastSeen: json['lastSeen'] as String? ?? 'Unknown',
       cpuMhz: json['cpuMhz'] as int? ?? 160,
       rssi: json['rssi'] as int? ?? -62,
-      estRuntime: json['estRuntime'] as String? ?? runtime,
+      estRuntime: '--',
       ipAddress: json['ip'] as String?,
       connectionSource: connSource ?? (direct ? 'ESP32_DIRECT' : (relay ? 'MOBILE_BLE_RELAY' : null)),
       bleProximity: bleProx,
@@ -165,12 +157,16 @@ class DeviceStatus {
     return 'OFFLINE';
   }
 
-  bool get isBatteryValid => battery >= 0;
+  bool get hasDirectHubConnection =>
+      online && directOnline &&
+      (connectionSource == 'ESP32_DIRECT' || connectionSource == 'USB');
+
+  bool get isBatteryValid => battery >= 0 && battery <= 100;
   bool get isLowBattery => isBatteryValid && battery <= 20;
   bool get isCriticalBattery => isBatteryValid && battery <= 10;
 
   String get batteryFormatted => isBatteryValid ? '$battery%' : '--';
-  String get batteryWithRuntime => isBatteryValid ? '$battery% ($estRuntime)' : 'Telemetry Pending';
+  String get batteryWithRuntime => isBatteryValid ? '$battery%' : 'Battery unknown';
 
   Color get batteryColor {
     if (!isBatteryValid) return const Color(0xFF9CA3AF);
