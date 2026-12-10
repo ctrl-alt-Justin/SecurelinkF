@@ -31,6 +31,8 @@ HANDSHAKE_TIMEOUT_SEC = 5.0
 HANDSHAKE_RETRY_SEC = 1.0
 DEFAULT_BAUD = 115200
 MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024  # 2 MB upper bound for USB JPEG snapshots
+PCM16_BYTES_PER_SEC = 32000  # 16 kHz * 16-bit mono
+VALID_MAX_STREAM_DURATIONS = (0, 5, 6, 7, 8, 9, 10, 11, 12)
 
 # ESP32-S3 USB CDC identifiers
 ESP32S3_VID_PID = ("303A", "1001")
@@ -122,6 +124,8 @@ class USBDeviceManager:
         self.audio_accumulator = bytearray()
         self.seen_chunk_seqs: set = set()
         self.current_stream_seq: int = 0
+        self.max_stream_duration_sec: int = 0
+        self._flushed_stream_seq: Optional[int] = None
 
         # Authoritative Audio & VAD Pipeline Telemetry (Requirements 2, 3, 5)
         self.mic_initialized: bool = False
@@ -420,6 +424,22 @@ class USBDeviceManager:
         self._send_text("SL:VAD:RECOVER\n")
         return True
 
+    def set_max_stream_duration(self, seconds: int) -> int:
+        """Configures max audio stream duration (0 = Default/No Limit, or 5..12s) and syncs to pin."""
+        sec = int(seconds)
+        if sec not in VALID_MAX_STREAM_DURATIONS:
+            raise ValueError(
+                f"Invalid max_stream_duration_sec={seconds!r}; must be one of {VALID_MAX_STREAM_DURATIONS}"
+            )
+        self.max_stream_duration_sec = sec
+        if self.is_authenticated:
+            self._send_text(f"SL:CONFIG:MAX_STREAM:{sec}\n")
+        logger.info(
+            "[USB-CFG] Max stream duration set to %s",
+            "Default (No Limit)" if sec == 0 else f"{sec}s",
+        )
+        return sec
+
     def _open_port(self, port_name: str) -> bool:
         self.current_port_name = port_name
         self._attempted_ports.add(port_name)
@@ -615,6 +635,7 @@ class USBDeviceManager:
                     self.last_error = timeout_msg
                     self.connection_state = "ERROR"
                     self._close_serial(reason=timeout_msg)
+                    time.sleep(2.0)
                     continue
                 if now - self._last_handshake_request_ts >= HANDSHAKE_RETRY_SEC:
                     self._request_handshake()
@@ -792,6 +813,7 @@ class USBDeviceManager:
                 self.auth_error_reason = None
                 self.last_heartbeat_ts = time.time()
                 self._send_text("SL:AUTH:OK\n")
+                self._send_text(f"SL:CONFIG:MAX_STREAM:{self.max_stream_duration_sec}\n")
                 logger.info(f"Pin '{dev_id}' successfully authenticated over USB.")
                 self._emit_device_update(state="VAD ARMED")
             else:
@@ -913,6 +935,7 @@ class USBDeviceManager:
             except ValueError:
                 return
             self.current_stream_seq = seq
+            self._flushed_stream_seq = None
             self.audio_streaming = True
             self.audio_analyzing = False
             self.vad_state = "STREAMING AUDIO (USB)"
@@ -972,6 +995,9 @@ class USBDeviceManager:
                 logger.info("[VAD-STATE] Device reports VAD ARMED.")
                 self._emit_device_update(state="VAD ARMED")
 
+        elif cmd == "CONFIG":
+            logger.info(f"[USB-CFG] Pin acknowledged config: {cmd_str}")
+
     def _handle_audio_chunk(self, seq: int, raw_bytes: bytes):
         """Appends verified binary PCM chunk to stream accumulator with sequence & metric tracking."""
         now = time.time()
@@ -981,6 +1007,8 @@ class USBDeviceManager:
         self.last_chunk_time = now
 
         if self.vad_state == "MIC MUTED":
+            return
+        if self._flushed_stream_seq is not None and self.current_stream_seq == self._flushed_stream_seq:
             return
         if seq in self.seen_chunk_seqs:
             self.duplicate_chunks += 1
@@ -1014,6 +1042,30 @@ class USBDeviceManager:
             self.audio_streaming = True
             self.vad_state = "STREAMING AUDIO (USB)"
             self._emit_device_update(state="STREAMING AUDIO (USB)")
+
+        if self.max_stream_duration_sec > 0:
+            limit_bytes = self.max_stream_duration_sec * PCM16_BYTES_PER_SEC
+            if len(self.audio_accumulator) >= limit_bytes:
+                pcm_data = bytes(self.audio_accumulator[:limit_bytes])
+                self.audio_accumulator.clear()
+                self.seen_chunk_seqs.clear()
+                self.audio_streaming = False
+                self._flushed_stream_seq = self.current_stream_seq
+                logger.info(
+                    f"[USB-AUDIO] Stream #{self.current_stream_seq} reached {self.max_stream_duration_sec}s limit "
+                    f"({len(pcm_data)} bytes); flushing immediately for analysis."
+                )
+                self.vad_state = "ANALYZING SPEECH"
+                self.audio_analyzing = True
+                self._emit_device_update(state="ANALYZING SPEECH")
+                if self.on_audio_complete and self.device_id and len(pcm_data) >= 3200:
+                    try:
+                        self.on_audio_complete(self.device_id, pcm_data)
+                    except Exception as e:
+                        logger.error(f"[USB-AUDIO] Error invoking on_audio_complete: {e}")
+                self.vad_state = "VAD ARMED"
+                self.audio_analyzing = False
+                self._emit_device_update(state="VAD ARMED")
 
     def _handle_snapshot(self, jpeg_bytes: bytes):
         """Dispatches a completed binary JPEG snapshot received over USB."""
@@ -1127,6 +1179,7 @@ class USBDeviceManager:
             "bit_depth": self.bit_depth,
             "channels": self.channels,
             "buffer_size_bytes": self.buffer_size_bytes,
+            "max_stream_duration_sec": self.max_stream_duration_sec,
             "vad_explicitly_disarmed": self.vad_explicitly_disarmed,
             "vad_disarm_reason": self.vad_disarm_reason,
             "vad_status_reason": self.vad_status_reason,

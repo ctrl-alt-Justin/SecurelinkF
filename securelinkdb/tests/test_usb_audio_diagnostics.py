@@ -84,7 +84,9 @@ class TestUSBAudioDiagnostics(unittest.TestCase):
             with wave.open(str(bundle / "pin_pcm16.wav"), "rb") as pin:
                 self.assertEqual((pin.getnchannels(), pin.getsampwidth(), pin.getframerate()), (1, 2, 16000))
                 self.assertEqual(pin.readframes(pin.getnframes()), pcm)
-            expected_pre_gain = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768 * np.float32(0.5)
+            raw_float = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
+            norm_gain = np.float32(min(0.6 / float(np.max(np.abs(raw_float))), 20.0))
+            expected_pre_gain = np.clip(raw_float * norm_gain, -1.0, 1.0).astype(np.float32) * np.float32(0.5)
             np.testing.assert_array_equal(np.load(bundle / "post_denoise_pre_gain.npy"), expected_pre_gain)
             baseline_input, baseline_options = self.decoder_inputs[index * 2]
             actual_input, actual_options = self.decoder_inputs[index * 2 + 1]

@@ -15,6 +15,7 @@ import 'mobile/securelink_mobile_app.dart';
 import 'ordinary_speech_preview.dart';
 import 'backend_launcher.dart';
 import 'incident_review.dart';
+import 'stage2_status.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -682,6 +683,7 @@ class Incident {
   final String? audioFile;
   final String? snapshotUrl;
   final String? snapshotFile;
+  final Stage2Info stage2;
 
   const Incident({
     required this.id,
@@ -699,6 +701,7 @@ class Incident {
     this.audioFile,
     this.snapshotUrl,
     this.snapshotFile,
+    this.stage2 = const Stage2Info(status: 'SKIPPED'),
   });
 
   Incident copyWith({
@@ -716,6 +719,7 @@ class Incident {
     String? audioFile,
     String? snapshotUrl,
     String? snapshotFile,
+    Stage2Info? stage2,
   }) {
     return Incident(
       id: id ?? this.id,
@@ -733,6 +737,7 @@ class Incident {
       audioFile: audioFile ?? this.audioFile,
       snapshotUrl: snapshotUrl ?? this.snapshotUrl,
       snapshotFile: snapshotFile ?? this.snapshotFile,
+      stage2: stage2 ?? this.stage2,
     );
   }
 
@@ -768,6 +773,7 @@ class Incident {
       audioFile: json['audio_file'] ?? '$evtId.wav',
       snapshotUrl: json['snapshot_url'] as String?,
       snapshotFile: json['snapshot_file'] as String?,
+      stage2: Stage2Info.fromJson(json, defaultStatus: 'SKIPPED'),
     );
   }
 
@@ -795,6 +801,7 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
   int silenceTimeoutSeconds = 10;
   int vadStreakThreshold = 8;
   int wifiBatchMs = 100;
+  int maxStreamDurationSeconds = 0; // 0 = Default (No Limit), or 5..12s
 
   List<Incident> liveIncidents = [];
 
@@ -808,6 +815,7 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
   bool cloudTunnelInstalled = true;
   String? cloudTunnelInstallGuide;
   String primaryIp = '10.28.20.30';
+  GeminiHealthStatus? geminiHealth;
   List<Map<String, dynamic>> pairedMobileDevices = [];
   List<Map<String, dynamic>> pendingMobileRequests = [];
   Timer? _reconnectTimer;
@@ -881,6 +889,23 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
       }
     } catch (_) {}
 
+    try {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+      final req = await client.getUrl(Uri.parse('http://127.0.0.1:8080/health'));
+      final res = await req.close();
+      if (res.statusCode == 200) {
+        final body = await res.transform(utf8.decoder).join();
+        final json = jsonDecode(body);
+        if (json is Map<String, dynamic> && json['gemini_health'] is Map && mounted) {
+          setState(() {
+            geminiHealth = GeminiHealthStatus.fromJson(
+              Map<String, dynamic>.from(json['gemini_health'] as Map),
+            );
+          });
+        }
+      }
+    } catch (_) {}
+
     await fetchMobileDevices();
   }
 
@@ -922,7 +947,24 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
         'authorized_user': user,
       }));
       await req.close();
-      await fetchMobileDevices();
+      try {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+      final req = await client.getUrl(Uri.parse('http://127.0.0.1:8080/health'));
+      final res = await req.close();
+      if (res.statusCode == 200) {
+        final body = await res.transform(utf8.decoder).join();
+        final json = jsonDecode(body);
+        if (json is Map<String, dynamic> && json['gemini_health'] is Map && mounted) {
+          setState(() {
+            geminiHealth = GeminiHealthStatus.fromJson(
+              Map<String, dynamic>.from(json['gemini_health'] as Map),
+            );
+          });
+        }
+      }
+    } catch (_) {}
+
+    await fetchMobileDevices();
     } catch (e) {
       debugPrint('Error approving mobile device: $e');
     }
@@ -935,7 +977,24 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
       req.headers.contentType = ContentType.json;
       req.write(jsonEncode({'device_id': deviceId}));
       await req.close();
-      await fetchMobileDevices();
+      try {
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+      final req = await client.getUrl(Uri.parse('http://127.0.0.1:8080/health'));
+      final res = await req.close();
+      if (res.statusCode == 200) {
+        final body = await res.transform(utf8.decoder).join();
+        final json = jsonDecode(body);
+        if (json is Map<String, dynamic> && json['gemini_health'] is Map && mounted) {
+          setState(() {
+            geminiHealth = GeminiHealthStatus.fromJson(
+              Map<String, dynamic>.from(json['gemini_health'] as Map),
+            );
+          });
+        }
+      }
+    } catch (_) {}
+
+    await fetchMobileDevices();
     } catch (e) {
       debugPrint('Error revoking mobile device: $e');
     }
@@ -1073,6 +1132,7 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
           _startCloudTunnel();
           fetchNetworkAndTunnelInfo();
           unawaited(_loadIncidentHistory());
+          unawaited(_loadAudioStreamConfig());
         }
         try {
           _uiChannel?.sink.add('ping');
@@ -1227,6 +1287,27 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
                   if (data['cloud_tunnel_state'] != null) {
                     cloudTunnelState = data['cloud_tunnel_state'] as String;
                   }
+                  if (data['gemini_health'] is Map) {
+                    geminiHealth = GeminiHealthStatus.fromJson(
+                      Map<String, dynamic>.from(data['gemini_health'] as Map),
+                    );
+                  }
+                  if (data['max_stream_duration_sec'] is int) {
+                    maxStreamDurationSeconds = data['max_stream_duration_sec'] as int;
+                  }
+                });
+              }
+            } else if (eventType == 'audio_stream_config') {
+              final sec = data['max_stream_duration_sec'];
+              if (mounted && sec is int) {
+                setState(() => maxStreamDurationSeconds = sec);
+              }
+            } else if (eventType == 'gemini_health_update') {
+              if (mounted && data['gemini_health'] is Map) {
+                setState(() {
+                  geminiHealth = GeminiHealthStatus.fromJson(
+                    Map<String, dynamic>.from(data['gemini_health'] as Map),
+                  );
                 });
               }
             } else if (eventType == 'cloud_tunnel_update') {
@@ -1306,6 +1387,55 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
     });
   }
 
+  Future<void> _loadAudioStreamConfig() async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+    try {
+      final req = await client.getUrl(Uri.parse('http://127.0.0.1:8080/api/audio-stream-config'));
+      final resp = await req.close().timeout(const Duration(seconds: 4));
+      if (resp.statusCode != HttpStatus.ok) return;
+      final body = await resp.transform(utf8.decoder).join();
+      final decoded = jsonDecode(body);
+      if (decoded is Map && decoded['max_stream_duration_sec'] is int && mounted) {
+        setState(() {
+          maxStreamDurationSeconds = decoded['max_stream_duration_sec'] as int;
+        });
+      }
+    } catch (_) {
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<void> _updateMaxStreamDuration(int seconds) async {
+    final prev = maxStreamDurationSeconds;
+    setState(() => maxStreamDurationSeconds = seconds);
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+    try {
+      final req = await client.postUrl(Uri.parse('http://127.0.0.1:8080/api/audio-stream-config'));
+      req.headers.contentType = ContentType.json;
+      req.write(jsonEncode({'max_stream_duration_sec': seconds}));
+      final resp = await req.close().timeout(const Duration(seconds: 4));
+      if (resp.statusCode == HttpStatus.ok) {
+        if (mounted) {
+          final label = seconds == 0 ? 'Default (No Limit)' : '${seconds}s';
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Audio stream limit set to $label'),
+              backgroundColor: const Color(0xFF7F6CFF),
+              duration: const Duration(seconds: 2),
+            ),
+          );
+        }
+      } else if (mounted) {
+        setState(() => maxStreamDurationSeconds = prev);
+      }
+    } catch (_) {
+      if (mounted) setState(() => maxStreamDurationSeconds = prev);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   void syncConfigToFleet() {
     final payload = jsonEncode({
       'event_type': 'fleet_config',
@@ -1313,6 +1443,7 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
       'silence_timeout': silenceTimeoutSeconds,
       'vad_streak': vadStreakThreshold,
       'wifi_batch_ms': wifiBatchMs,
+      'max_stream_duration_sec': maxStreamDurationSeconds,
     });
     if (isServerConnected && _uiChannel != null) {
       _uiChannel!.sink.add(payload);
@@ -1664,6 +1795,7 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
                               primaryIp: primaryIp,
                               pendingMobileCount: pendingMobileRequests.length,
                               onOpenPairMobile: _openPairMobileDialog,
+                              geminiHealth: geminiHealth,
                             ),
                             const SizedBox(height: 14),
                             Expanded(
@@ -1745,6 +1877,7 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
           silenceTimeout: silenceTimeoutSeconds,
           vadStreak: vadStreakThreshold,
           wifiBatchMs: wifiBatchMs,
+          maxStreamDuration: maxStreamDurationSeconds,
           devices: liveDevices,
           checkpoints: checkpoints,
           cloudTunnelUrl: cloudTunnelUrl,
@@ -1753,6 +1886,7 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
           onSilenceChanged: (v) => setState(() => silenceTimeoutSeconds = v),
           onVadStreakChanged: (v) => setState(() => vadStreakThreshold = v),
           onWifiBatchChanged: (v) => setState(() => wifiBatchMs = v),
+          onMaxStreamDurationChanged: _updateMaxStreamDuration,
           onSave: syncConfigToFleet,
           onForgetWifi: _confirmForgetWifi,
           onAddCheckpoint: () => _showCheckpointEditorDialog(),
@@ -2270,6 +2404,7 @@ class _Header extends StatelessWidget {
   final String primaryIp;
   final int pendingMobileCount;
   final VoidCallback? onOpenPairMobile;
+  final GeminiHealthStatus? geminiHealth;
 
   const _Header({
     required this.tab,
@@ -2281,6 +2416,7 @@ class _Header extends StatelessWidget {
     this.primaryIp = '10.28.20.30',
     this.pendingMobileCount = 0,
     this.onOpenPairMobile,
+    this.geminiHealth,
   });
 
   String get title => switch (tab) {
@@ -2470,6 +2606,8 @@ class _Header extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 8),
+        GeminiHealthPill(health: geminiHealth),
+        if (geminiHealth != null) const SizedBox(width: 8),
         const OrdinarySpeechPreview(),
         const SizedBox(width: 8),
         _PairDeviceHeaderButton(
@@ -4082,6 +4220,10 @@ class _IncidentRowState extends State<_IncidentRow> {
                     maxLines: 1,
                     baseColor: Colors.white.withOpacity(.78),
                   ),
+                  const SizedBox(height: 4),
+                  Stage2StatusChip(stage2: incident.stage2, compact: true),
+                  if (incident.stage2.isVerified)
+                    Stage2ContextReasonBox(reason: incident.stage2.contextReason, compact: true),
                 ],
               ),
             ),
@@ -5576,6 +5718,10 @@ class _IncidentDetailCardState extends State<_IncidentDetailCard> {
                 baseColor: Colors.white.withOpacity(0.92),
               ),
             ),
+            const SizedBox(height: 8),
+            Stage2StatusChip(stage2: incident.stage2),
+            if (incident.stage2.isVerified)
+              Stage2ContextReasonBox(reason: incident.stage2.contextReason),
             const SizedBox(height: 14),
 
             Wrap(
@@ -5766,6 +5912,7 @@ class _ConfigurationPage extends StatefulWidget {
   final int silenceTimeout;
   final int vadStreak;
   final int wifiBatchMs;
+  final int maxStreamDuration;
   final List<DeviceStatus> devices;
   final List<WifiCheckpoint> checkpoints;
   final String? cloudTunnelUrl;
@@ -5774,6 +5921,7 @@ class _ConfigurationPage extends StatefulWidget {
   final ValueChanged<int> onSilenceChanged;
   final ValueChanged<int> onVadStreakChanged;
   final ValueChanged<int> onWifiBatchChanged;
+  final ValueChanged<int> onMaxStreamDurationChanged;
   final VoidCallback onSave;
   final VoidCallback onForgetWifi;
   final VoidCallback onAddCheckpoint;
@@ -5792,6 +5940,7 @@ class _ConfigurationPage extends StatefulWidget {
     required this.silenceTimeout,
     required this.vadStreak,
     required this.wifiBatchMs,
+    required this.maxStreamDuration,
     required this.devices,
     required this.checkpoints,
     this.cloudTunnelUrl,
@@ -5800,6 +5949,7 @@ class _ConfigurationPage extends StatefulWidget {
     required this.onSilenceChanged,
     required this.onVadStreakChanged,
     required this.onWifiBatchChanged,
+    required this.onMaxStreamDurationChanged,
     required this.onSave,
     required this.onForgetWifi,
     required this.onAddCheckpoint,
@@ -6368,6 +6518,69 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                           Text('10s (Recommended)', style: TextStyle(fontSize: 8, color: Colors.white.withOpacity(0.3))),
                           Text('20s (Extended)', style: TextStyle(fontSize: 8, color: Colors.white.withOpacity(0.3))),
                         ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          // =========================================================================
+          // 2B. MAX AUDIO STREAM DURATION
+          // =========================================================================
+          Row(
+            children: [
+              Expanded(
+                child: _ConfigCard(
+                  title: 'MAX AUDIO STREAM DURATION',
+                  subtitle: 'Maximum continuous speech capture before automatic AI analysis',
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            widget.maxStreamDuration == 0
+                                ? 'Default (No Limit)'
+                                : '${widget.maxStreamDuration} Seconds',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF7F6CFF),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withOpacity(0.04),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              widget.maxStreamDuration == 0 ? 'Continuous VAD' : 'Fixed Cap',
+                              style: TextStyle(fontSize: 8.5, color: Colors.white.withOpacity(0.4)),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [0, 5, 6, 7, 8, 9, 10, 11, 12].map((sec) {
+                          return _BatchChoiceChip(
+                            label: sec == 0 ? 'Default (No Limit)' : '${sec}s',
+                            selected: widget.maxStreamDuration == sec,
+                            onTap: () => widget.onMaxStreamDurationChanged(sec),
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        'Default streams continuously while speech is detected; selecting 5s–12s caps capture at that duration and immediately analyzes the speech.',
+                        style: TextStyle(fontSize: 8.5, color: Colors.white.withOpacity(0.4)),
                       ),
                     ],
                   ),

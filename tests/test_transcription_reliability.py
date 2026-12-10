@@ -26,6 +26,7 @@ SECURELINK_DIR = os.path.join(WORKSPACE_ROOT, "securelinkdb")
 if SECURELINK_DIR not in sys.path:
     sys.path.insert(0, SECURELINK_DIR)
 
+from gemini_analyzer import GeminiAudioVerifier
 from incident_store import IncidentStore
 import server
 from server import (
@@ -171,12 +172,18 @@ class TestTranscriptionReliability(unittest.TestCase):
             iter([MagicMock(text="Ayan maayos na", avg_logprob=-0.20, no_speech_prob=0.05, compression_ratio=1.0)]),
             MagicMock(language="tl"),
         )
-        with (
-            patch.object(server, "has_whisper", True),
-            patch.object(server, "whisper_model", mock_model),
-            patch.object(server, "ENABLE_NSNET2", False),
-        ):
-            res, _ = process_audio_buffer(pcm)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            empty_store = IncidentStore(os.path.join(tmpdir, "empty.db"))
+            try:
+                with (
+                    patch.object(server, "incident_store", empty_store),
+                    patch.object(server, "has_whisper", True),
+                    patch.object(server, "whisper_model", mock_model),
+                    patch.object(server, "ENABLE_NSNET2", False),
+                ):
+                    res, _ = process_audio_buffer(pcm)
+            finally:
+                empty_store.close()
 
         self.assertEqual(res.status, TranscriptionStatus.TRANSCRIBED)
         _, kwargs = mock_model.transcribe.call_args
@@ -187,7 +194,7 @@ class TestTranscriptionReliability(unittest.TestCase):
         self.assertTrue(kwargs["vad_filter"])
         self.assertEqual(
             kwargs["vad_parameters"],
-            dict(threshold=0.25, min_speech_duration_ms=150, speech_pad_ms=350),
+            dict(threshold=0.30, min_speech_duration_ms=150, min_silence_duration_ms=400),
         )
         self.assertIsNone(kwargs["initial_prompt"])
         self.assertNotIn("hotwords", kwargs)
@@ -221,6 +228,7 @@ class TestTranscriptionReliability(unittest.TestCase):
             self.assertIn("raw_rms=", usb_health[0])
             self.assertIn("raw_peak=", usb_health[0])
             self.assertIn("post_dsp_rms=", usb_health[0])
+            self.assertIn("post_dsp_peak=", usb_health[0])
 
             wifi_buf = io.StringIO()
             with contextlib.redirect_stdout(wifi_buf):
@@ -232,6 +240,7 @@ class TestTranscriptionReliability(unittest.TestCase):
             self.assertIn("raw_rms=", wifi_health[0])
             self.assertIn("raw_peak=", wifi_health[0])
             self.assertIn("post_dsp_rms=", wifi_health[0])
+            self.assertIn("post_dsp_peak=", wifi_health[0])
 
             silent_buf = io.StringIO()
             with contextlib.redirect_stdout(silent_buf):
@@ -241,6 +250,7 @@ class TestTranscriptionReliability(unittest.TestCase):
             self.assertEqual(len(silent_health), 1)
             self.assertIn("source=USB", silent_health[0])
             self.assertIn("post_dsp_rms=0.0000", silent_health[0])
+            self.assertIn("post_dsp_peak=0.0000", silent_health[0])
 
             async_buf = io.StringIO()
             mock_reg = {"PIN-HEALTH": {"id": "PIN-HEALTH", "state": "STREAMING AUDIO", "online": True}}
@@ -259,6 +269,83 @@ class TestTranscriptionReliability(unittest.TestCase):
             self.assertIn("raw_rms=", async_health[0])
             self.assertIn("raw_peak=", async_health[0])
             self.assertIn("post_dsp_rms=", async_health[0])
+            self.assertIn("post_dsp_peak=", async_health[0])
+
+    def test_quiet_pdm_bounded_peak_normalization_raises_rms_before_vad(self):
+        """Quiet PDM speech (raw_peak ~0.017, raw_rms ~0.002) gets bounded peak boost before NSNet2/Whisper VAD."""
+        t = np.linspace(0, 1.0, 16000, endpoint=False)
+        # Simulated speech envelope: brief peaks ~0.017 with average RMS ~0.0020 (XIAO ESP32-S3 Sense PDM profile)
+        envelope = 0.09 + 0.91 * np.exp(-((t - 0.5) / 0.10) ** 2)
+        pdm_float = (0.017 * envelope * np.sin(2 * np.pi * 400.0 * t)).astype(np.float32)
+        pcm = (pdm_float * 32767.0).astype(np.int16).tobytes()
+
+        observed_nsnet2_rms = []
+        observed_whisper_audio = []
+
+        def fake_enhance(audio, **_kwargs):
+            observed_nsnet2_rms.append(float(np.sqrt(np.mean(audio**2))))
+            return audio
+
+        mock_nsnet2 = MagicMock()
+        mock_nsnet2.enhance.side_effect = fake_enhance
+
+        def fake_transcribe(audio, **kwargs):
+            observed_whisper_audio.append((audio.copy(), kwargs))
+            return (
+                iter([MagicMock(text="Kumain ka na ba sa canteen?", avg_logprob=-0.22, no_speech_prob=0.05, compression_ratio=1.1)]),
+                MagicMock(language="tl"),
+            )
+
+        mock_model = MagicMock()
+        mock_model.transcribe.side_effect = fake_transcribe
+
+        out_buf = io.StringIO()
+        with (
+            patch.object(server, "ENABLE_NSNET2", True),
+            patch.object(server, "has_nsnet2", True),
+            patch.object(server, "nsnet2_denoiser", mock_nsnet2),
+            patch.object(server, "has_whisper", True),
+            patch.object(server, "whisper_model", mock_model),
+            contextlib.redirect_stdout(out_buf),
+        ):
+            res, clean_pcm = process_audio_buffer(pcm, source="ESP32_DIRECT")
+
+        self.assertEqual(res.status, TranscriptionStatus.TRANSCRIBED)
+        self.assertEqual(res.transcript, "Kumain ka na ba sa canteen?")
+        self.assertEqual(len(observed_nsnet2_rms), 1)
+        self.assertGreaterEqual(observed_nsnet2_rms[0], 0.02)
+        self.assertLessEqual(observed_nsnet2_rms[0], 0.10)
+        self.assertAlmostEqual(res.audio_quality["dsp_gain"], 20.0, places=2)
+        self.assertGreaterEqual(res.audio_quality["post_norm_rms"], 0.02)
+        self.assertLessEqual(res.audio_quality["post_norm_rms"], 0.10)
+        self.assertGreater(res.audio_quality["post_norm_peak"], 0.25)
+        self.assertLessEqual(res.audio_quality["post_norm_peak"], 0.60)
+        self.assertEqual(len(clean_pcm), len(pcm))
+
+        audio_passed, transcribe_kwargs = observed_whisper_audio[0]
+        self.assertTrue(transcribe_kwargs["vad_filter"])
+        self.assertEqual(
+            transcribe_kwargs["vad_parameters"],
+            dict(threshold=0.30, min_speech_duration_ms=150, min_silence_duration_ms=400),
+        )
+        self.assertGreaterEqual(float(np.sqrt(np.mean(audio_passed**2))), 0.02)
+
+        health_lines = [line for line in out_buf.getvalue().splitlines() if line.startswith("[AUDIO-HEALTH]")]
+        self.assertEqual(len(health_lines), 1)
+        self.assertIn("post_dsp_rms=", health_lines[0])
+        self.assertIn("post_dsp_peak=", health_lines[0])
+
+        # Sub-threshold signal (< 0.004) must remain unboosted (gain=1.0)
+        quiet_noise = (0.0035 * np.sin(2 * np.pi * 400.0 * t)).astype(np.float32)
+        norm_noise, gain_noise = server._apply_bounded_peak_normalization(quiet_noise)
+        self.assertEqual(gain_noise, 1.0)
+        np.testing.assert_allclose(norm_noise, quiet_noise, atol=1e-6)
+
+        # Loud speech (peak 0.90) scales cleanly down to target peak 0.60 within [-1.0, 1.0]
+        loud_signal = (0.90 * np.sin(2 * np.pi * 400.0 * t)).astype(np.float32)
+        norm_loud, gain_loud = server._apply_bounded_peak_normalization(loud_signal)
+        self.assertAlmostEqual(gain_loud, 0.6 / 0.9, places=4)
+        self.assertLessEqual(float(np.max(np.abs(norm_loud))), 0.601)
 
     def test_save_ab_samples_captures_numbered_raw_wavs_when_enabled(self):
         """SAVE_AB_SAMPLES defaults false and saves numbered raw 16kHz PCM16 WAVs only for ESP32_DIRECT/USB when true."""
@@ -343,18 +430,23 @@ class TestTranscriptionReliability(unittest.TestCase):
             for name, raw_pcm in (("01.wav", pcm_1), ("02.wav", pcm_2)):
                 server.save_wav(raw_pcm, os.path.join(tmpdir, name))
 
-            with (
-                patch.object(benchmark_ab_asr.gc, "collect", side_effect=fake_gc_collect),
-                patch.object(benchmark_ab_asr.torch.cuda, "is_available", return_value=True),
-                patch.object(benchmark_ab_asr.torch.cuda, "empty_cache", side_effect=fake_empty_cache),
-            ):
-                summary = benchmark_ab_asr.run_benchmark(
-                    tmpdir,
-                    server_module=server,
-                    whisper_loader=fake_whisper_loader,
-                    nsnet2_loader=lambda: nsnet2_mock,
-                    device="cuda",
-                )
+            empty_store = IncidentStore(os.path.join(tmpdir, "empty.db"))
+            try:
+                with (
+                    patch.object(server, "incident_store", empty_store),
+                    patch.object(benchmark_ab_asr.gc, "collect", side_effect=fake_gc_collect),
+                    patch.object(benchmark_ab_asr.torch.cuda, "is_available", return_value=True),
+                    patch.object(benchmark_ab_asr.torch.cuda, "empty_cache", side_effect=fake_empty_cache),
+                ):
+                    summary = benchmark_ab_asr.run_benchmark(
+                        tmpdir,
+                        server_module=server,
+                        whisper_loader=fake_whisper_loader,
+                        nsnet2_loader=lambda: nsnet2_mock,
+                        device="cuda",
+                    )
+            finally:
+                empty_store.close()
 
             loaded_models = [e[1:] for e in load_events if e[0] == "load"]
             self.assertEqual(
@@ -477,6 +569,11 @@ class TestTranscriptionReliability(unittest.TestCase):
 
 class TestDangerGatingAndMockDeviceCommands(unittest.IsolatedAsyncioTestCase):
     """Verifies that non-transcribed statuses never trigger danger or dispatch hardware commands."""
+
+    def setUp(self):
+        patcher = patch.object(server, "gemini_verifier", GeminiAudioVerifier(api_key=""))
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     async def test_rejected_transcription_never_calls_evaluate_or_triggers_danger(self):
         """

@@ -42,6 +42,12 @@ from incident_media import (
     read_evidence, require_local_operator,
 )
 from cloud_review import compare_incident
+from gemini_analyzer import (
+    GeminiAudioVerifier,
+    GeminiVerificationOutcome,
+    extract_bert_suspicious_prob,
+    skipped_stage2_metadata,
+)
 
 import sys
 
@@ -130,6 +136,7 @@ usb_audio_diagnostics = USBAudioDiagnostics(
     enabled=os.getenv("SECURELINK_USB_AUDIO_DIAGNOSTICS") == "1",
 )
 ordinary_speech_preview = OrdinarySpeechPreview()
+gemini_verifier = GeminiAudioVerifier()
 AUDIO_RECORDINGS_DIR = os.path.join(RECORDINGS_DIR, "audio")
 SNAPSHOTS_RECORDINGS_DIR = os.path.join(RECORDINGS_DIR, "snapshots")
 UNCERTAIN_REVIEW_AUDIO_DIR = os.path.join(BASE_DIR, "recordings_review")
@@ -204,7 +211,11 @@ else:
     try:
         from faster_whisper import WhisperModel  # type: ignore
         device = WHISPER_DEVICE
-        model_size = WHISPER_MODEL_NAME
+        local_whisper_dir = os.path.join(BASE_DIR, "whisper_model")
+        if not os.environ.get("WHISPER_MODEL") and os.path.isdir(local_whisper_dir):
+            model_size = local_whisper_dir
+        else:
+            model_size = WHISPER_MODEL_NAME
         compute_type = WHISPER_COMPUTE_TYPE
 
         print(f"[SYS] Loading Faster-Whisper ({model_size}) on {device.upper()} ({compute_type})...")
@@ -510,7 +521,88 @@ def _hydrate_recent_incidents_from_store() -> None:
         print(f"[STORE-WARN] Could not hydrate recent incidents from SQLite: {exc}")
 
 
+class TrainerLexiconCache:
+    """In-memory Word Selector Trainer vocabulary cache synced to IncidentStore."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._store_id: Optional[int] = None
+        self._entries: List[Dict[str, Any]] = []
+        self._hotwords: List[str] = []
+        self._flagged_patterns: List[Tuple[re.Pattern, Dict[str, Any]]] = []
+
+    def _reload_locked(self) -> None:
+        store = incident_store
+        self._store_id = id(store)
+        try:
+            raw_entries = store.list_training_vocabulary(limit=100)
+        except Exception:
+            raw_entries = []
+        entries = list(raw_entries) if isinstance(raw_entries, list) else []
+        self._entries = entries
+        self._hotwords = [str(e["term"]) for e in entries[:25] if isinstance(e, dict) and e.get("term")]
+        compiled: List[Tuple[re.Pattern, Dict[str, Any]]] = []
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.get("flagged", True) is False:
+                continue
+            term = str(entry.get("term") or "").strip()
+            if not term:
+                continue
+            pat = re.compile(r"(?<!\w)" + re.escape(term) + r"(?!\w)", re.IGNORECASE)
+            compiled.append((pat, entry))
+        self._flagged_patterns = compiled
+
+    def _ensure_synced_locked(self) -> None:
+        if self._store_id != id(incident_store):
+            self._reload_locked()
+
+    def refresh(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            self._reload_locked()
+            return [dict(e) for e in self._entries]
+
+    def get_entries(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            self._ensure_synced_locked()
+            return [dict(e) for e in self._entries]
+
+    def get_flagged_entries(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            self._ensure_synced_locked()
+            return [dict(e) for e in self._entries if isinstance(e, dict) and e.get("flagged", True) is not False]
+
+    def get_hotwords(self, limit: int = 25) -> List[str]:
+        with self._lock:
+            self._ensure_synced_locked()
+            return list(self._hotwords[:max(1, int(limit))])
+
+    def match_transcript(
+        self,
+        transcript: str,
+        normalized_transcript: str = "",
+    ) -> List[Dict[str, Any]]:
+        with self._lock:
+            self._ensure_synced_locked()
+            if not self._flagged_patterns:
+                return []
+            candidates = [t for t in (transcript, normalized_transcript) if t]
+            if not candidates:
+                return []
+            matched: List[Dict[str, Any]] = []
+            seen = set()
+            for pat, entry in self._flagged_patterns:
+                term_key = str(entry.get("term") or "").casefold()
+                if not term_key or term_key in seen:
+                    continue
+                if any(pat.search(text) for text in candidates):
+                    seen.add(term_key)
+                    matched.append(dict(entry))
+            return matched
+
+
 _hydrate_recent_incidents_from_store()
+trainer_lexicon = TrainerLexiconCache()
+trainer_lexicon.refresh()
 
 
 def _generate_incident_id() -> str:
@@ -723,6 +815,34 @@ usb_mgr = USBDeviceManager(
     verify_credential_fn=_verify_usb_credential,
     on_snapshot_received=_on_usb_snapshot_received,
 )
+
+AUDIO_STREAM_CONFIG_FILE = "audio_stream_config.json"
+VALID_MAX_STREAM_DURATIONS = (0, 5, 6, 7, 8, 9, 10, 11, 12)
+
+
+def load_audio_stream_config() -> int:
+    if os.path.exists(AUDIO_STREAM_CONFIG_FILE):
+        try:
+            with open(AUDIO_STREAM_CONFIG_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            val = int(data.get("max_stream_duration_sec", 0))
+            if val in VALID_MAX_STREAM_DURATIONS:
+                return val
+        except Exception as e:
+            print(f"[CFG] Could not load {AUDIO_STREAM_CONFIG_FILE}: {e}")
+    return 0
+
+
+def save_audio_stream_config(seconds: int) -> None:
+    try:
+        with open(AUDIO_STREAM_CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump({"max_stream_duration_sec": int(seconds)}, f, indent=2)
+    except Exception as e:
+        print(f"[CFG] Could not save {AUDIO_STREAM_CONFIG_FILE}: {e}")
+
+
+max_stream_duration_sec: int = load_audio_stream_config()
+usb_mgr.set_max_stream_duration(max_stream_duration_sec)
 
 # --- PIN CONNECTION STATE & BLE RELAY TRACKING ---
 BLE_RELAY_TIMEOUT_SEC = 15.0
@@ -958,6 +1078,7 @@ async def health_check():
         "classifier": bert_model is not None,
         "cloud_tunnel_url": get_active_tunnel_url(),
         "tunnel_state": tunnel_mgr.state,
+        "gemini_health": gemini_verifier.get_health(),
     }
 
 
@@ -1057,6 +1178,13 @@ async def review_incident_with_cloud(incident_id: str, request: Request, payload
     return Response(json.dumps(result, ensure_ascii=False), media_type="application/json", headers=NO_CACHE)
 
 
+@app.get("/api/training-feedback")
+async def list_training_feedback(request: Request):
+    require_local_operator(request)
+    items = trainer_lexicon.get_entries()
+    return {"status": "success", "count": len(items), "items": items}
+
+
 @app.post("/api/training-feedback")
 async def add_training_feedback(request: Request, payload: dict):
     require_local_operator(request)
@@ -1066,22 +1194,72 @@ async def add_training_feedback(request: Request, payload: dict):
     ):
         raise HTTPException(404, "Incident not found")
     term_input, text_input, label = payload.get("term"), payload.get("text", ""), payload.get("label")
+    category_input, notes_input = payload.get("category"), payload.get("notes")
     if not isinstance(term_input, str) or not isinstance(text_input, str) or payload.get("approved") is not True:
         raise HTTPException(400, "Confirm the wording is accurate and approved for training")
     term = " ".join(unicodedata.normalize("NFC", term_input).casefold().split())
     sample = " ".join(unicodedata.normalize("NFC", text_input).split())
     if not re.fullmatch(r"[^\W\d_]+(?:[-'’ ][^\W\d_]+)*", term) or len(term) > 48 or len(term.split()) > 4:
         raise HTTPException(400, "Enter one to four words, up to 48 characters")
+    if label is not None and (type(label) is not int or label not in range(4)):
+        raise HTTPException(400, "Label must be 0, 1, 2, or 3")
     if sample or label is not None:
-        if type(label) is not int or label not in range(4) or not 3 <= len(sample.split()) or len(sample) > 320:
-            raise HTTPException(400, "Enter a labeled sample of at least three words and at most 320 characters")
-        if not re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", sample.casefold()):
-            raise HTTPException(400, "Include the marked term in the sample")
+        if sample:
+            if type(label) is not int or label not in range(4) or not 3 <= len(sample.split()) or len(sample) > 320:
+                raise HTTPException(400, "Enter a labeled sample of at least three words and at most 320 characters")
+            if not re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", sample.casefold()):
+                raise HTTPException(400, "Include the marked term in the sample")
+        elif type(label) is not int or label not in range(4):
+            raise HTTPException(400, "Label must be 0, 1, 2, or 3")
     try:
-        incident_store.save_training_feedback(term, sample, label)
+        incident_store.save_training_feedback(
+            term,
+            sample,
+            label,
+            category=category_input if isinstance(category_input, str) else None,
+            notes=notes_input if isinstance(notes_input, str) else None,
+        )
     except ValueError as err:
         raise HTTPException(409, str(err)) from None
-    return {"status": "saved", "term": term, "context_sample_added": label is not None}
+    trainer_lexicon.refresh()
+    return {
+        "status": "saved",
+        "term": term,
+        "context_sample_added": bool(sample and label is not None),
+        "hotword_count": len(trainer_lexicon.get_hotwords()),
+    }
+
+
+@app.put("/api/training-feedback/{term}")
+async def update_training_feedback(term: str, request: Request, payload: dict):
+    require_local_operator(request)
+    normalized_term = " ".join(unicodedata.normalize("NFC", term).casefold().split())
+    label = payload.get("label")
+    if label is not None and (type(label) is not int or label not in range(4)):
+        raise HTTPException(400, "Label must be 0, 1, 2, or 3")
+    category = payload.get("category")
+    notes = payload.get("notes")
+    updated = incident_store.update_training_vocabulary(
+        normalized_term,
+        label=label,
+        category=category if isinstance(category, str) else None,
+        notes=notes if isinstance(notes, str) else None,
+    )
+    if not updated:
+        raise HTTPException(404, "Training term not found")
+    trainer_lexicon.refresh()
+    return {"status": "updated", "term": normalized_term}
+
+
+@app.delete("/api/training-feedback/{term}")
+async def delete_training_feedback(term: str, request: Request):
+    require_local_operator(request)
+    normalized_term = " ".join(unicodedata.normalize("NFC", term).casefold().split())
+    deleted = incident_store.delete_training_vocabulary(normalized_term)
+    if not deleted:
+        raise HTTPException(404, "Training term not found")
+    trainer_lexicon.refresh()
+    return {"status": "deleted", "term": normalized_term}
 
 
 @app.get("/api/review/uncertain")
@@ -1248,6 +1426,7 @@ async def get_system_info():
         "server_port": 8080,
         "usb_endpoints_available": True,
         "usb_routes": sorted(list(set(usb_routes))),
+        "gemini_health": gemini_verifier.get_health(),
     }
 
 @app.get("/api/usb/status")
@@ -1345,6 +1524,54 @@ async def set_denoise_settings(payload: dict):
         except Exception as e:
             return {"status": "error", "message": str(e)}
     return {"status": "success", "strength": DENOISE_STRENGTH}
+
+
+async def _apply_max_stream_duration_setting(seconds: int) -> int:
+    global max_stream_duration_sec
+    val = int(seconds)
+    if val not in VALID_MAX_STREAM_DURATIONS:
+        raise ValueError(
+            f"Invalid max_stream_duration_sec={seconds!r}; must be one of {VALID_MAX_STREAM_DURATIONS}"
+        )
+    max_stream_duration_sec = val
+    save_audio_stream_config(val)
+    await asyncio.to_thread(usb_mgr.set_max_stream_duration, val)
+    for pin_ws in list(active_pins.keys()):
+        try:
+            await pin_ws.send_text(f"CONFIG:MAX_STREAM:{val}")
+        except Exception:
+            pass
+    await broadcast_to_ui({"event_type": "audio_stream_config", "max_stream_duration_sec": val})
+    print(
+        f"[CFG] Max audio stream duration updated to: "
+        f"{'Default (No Limit)' if val == 0 else f'{val}s'}"
+    )
+    return val
+
+
+@app.get("/api/audio-stream-config")
+async def get_audio_stream_config():
+    return {
+        "status": "success",
+        "max_stream_duration_sec": max_stream_duration_sec,
+        "options": list(VALID_MAX_STREAM_DURATIONS),
+    }
+
+
+@app.post("/api/audio-stream-config")
+async def set_audio_stream_config(payload: dict):
+    raw_val = payload.get("max_stream_duration_sec") if isinstance(payload, dict) else None
+    try:
+        if raw_val is None or isinstance(raw_val, bool):
+            raise ValueError("Missing 'max_stream_duration_sec'")
+        val = await _apply_max_stream_duration_setting(int(raw_val))
+        return {
+            "status": "success",
+            "max_stream_duration_sec": val,
+            "options": list(VALID_MAX_STREAM_DURATIONS),
+        }
+    except (TypeError, ValueError) as e:
+        return JSONResponse(status_code=400, content={"status": "error", "message": str(e)})
 
 # =========================================================================
 # CHECKPOINTS PERSISTENCE & FLEET WI-FI MANAGEMENT
@@ -1507,17 +1734,38 @@ async def deploy_checkpoint_api(payload: dict):
         return {"status": "error", "message": "No valid Wi-Fi SSID provided for deployment."}
 
     if method == "usb":
-        port = payload.get("com_port") or payload.get("port")
+        port = str(payload.get("com_port") or payload.get("port") or "").strip()
         if not port:
             return {"status": "error", "message": "USB COM port is required for USB deployment."}
+
+        provision_cmd = json.dumps({
+            "cmd": "provision",
+            "ssid": ssid,
+            "password": pwd,
+            "server": srv_ip,
+            "port": srv_port,
+        })
+
+        # If USBDeviceManager already owns this COM port, send directly over its active handle
+        # instead of opening a second serial.Serial() handle (which fails with Access is denied).
+        if usb_mgr.serial_port_open and (usb_mgr.current_port_name or "").upper() == port.upper():
+            print(f"\n[PROVISION-USB] Pushing checkpoint '{chk_name}' over active USB connection ({port})...")
+            sent = await asyncio.to_thread(usb_mgr.send_line, provision_cmd)
+            if sent:
+                return {
+                    "status": "success",
+                    "message": f"Checkpoint '{chk_name}' pushed to {port} over active USB! Pin is connecting to '{ssid}'...",
+                    "logs": ["Sent JSON provision payload via active USBDeviceManager handle."],
+                }
+            return {"status": "error", "message": f"Failed to write checkpoint '{chk_name}' to active USB port {port}."}
+
         import serial
         try:
             print(f"\n[PROVISION-USB] Flashing checkpoint '{chk_name}' to {port}...")
             ser = serial.Serial(port, 115200, timeout=1.2)
             time.sleep(0.3)
             ser.reset_input_buffer()
-            cmd_line = f"SET_WIFI:{ssid}:{pwd}:{srv_ip}:{srv_port}\n"
-            ser.write(cmd_line.encode("utf-8"))
+            ser.write((provision_cmd + "\n").encode("utf-8"))
             ser.flush()
             time.sleep(0.3)
             logs = []
@@ -1527,7 +1775,7 @@ async def deploy_checkpoint_api(payload: dict):
                     line = ser.readline().decode("utf-8", errors="ignore").strip()
                     if line:
                         logs.append(line)
-                        if "OK:CONFIG_SAVED" in line:
+                        if "OK:CONFIG_SAVED" in line or '"status":"saved"' in line or '"cmd":"provision"' in line:
                             break
                 time.sleep(0.04)
             ser.close()
@@ -1800,6 +2048,8 @@ async def ui_websocket_endpoint(websocket: WebSocket):
         "classifier": bert_model is not None,
         "harmful_words_only": harmful_words_only,
         "cloud_tunnel_url": current_cloud_tunnel_url,
+        "gemini_health": gemini_verifier.get_health(),
+        "max_stream_duration_sec": max_stream_duration_sec,
         "timestamp": datetime.now().strftime("%H:%M:%S")
     }))
 
@@ -1841,6 +2091,11 @@ async def ui_websocket_endpoint(websocket: WebSocket):
                             await pin_ws.send_text(f"CONFIG:BUFFER:{buf_sec}")
                         except Exception:
                             pass
+                    if "max_stream_duration_sec" in msg and msg["max_stream_duration_sec"] is not None:
+                        try:
+                            await _apply_max_stream_duration_setting(int(msg["max_stream_duration_sec"]))
+                        except (TypeError, ValueError) as e:
+                            print(f"[CFG] Ignored invalid max_stream_duration_sec in fleet_config: {e}")
                 elif ev_type == "deploy_wifi_checkpoint":
                     # WebSocket deployment trigger
                     await deploy_checkpoint_api(msg)
@@ -2976,6 +3231,9 @@ DSP_MIN_NORM_PEAK = 0.01
 DSP_MIN_NORM_RMS = 0.003
 DSP_MAX_UPWARD_GAIN = 12.0
 DSP_SOFT_LIMIT_KNEE = 0.85
+PEAK_NORM_MIN_PEAK = 0.004
+PEAK_NORM_TARGET_PEAK = 0.6
+PEAK_NORM_MAX_GAIN = 20.0
 
 
 def _apply_dc_and_hpf(audio_float: np.ndarray) -> np.ndarray:
@@ -2987,6 +3245,19 @@ def _apply_dc_and_hpf(audio_float: np.ndarray) -> np.ndarray:
         return signal.sosfilt(_PRE_WHISPER_HPF_SOS, centered).astype(np.float32)
     except Exception:
         return centered.astype(np.float32)
+
+
+def _apply_bounded_peak_normalization(audio_float: np.ndarray) -> tuple[np.ndarray, float]:
+    """Scale float32 audio toward PEAK_NORM_TARGET_PEAK with capped gain before NSNet2/Whisper."""
+    if audio_float.size == 0:
+        return audio_float.astype(np.float32), 1.0
+    audio_f32 = audio_float.astype(np.float32)
+    peak = float(np.max(np.abs(audio_f32)))
+    if peak < PEAK_NORM_MIN_PEAK:
+        return audio_f32, 1.0
+    gain = float(min(PEAK_NORM_TARGET_PEAK / peak, PEAK_NORM_MAX_GAIN))
+    normalized = np.clip(audio_f32 * np.float32(gain), -1.0, 1.0).astype(np.float32)
+    return normalized, gain
 
 
 def _normalize_rms_with_limiter(audio_float: np.ndarray) -> tuple[np.ndarray, float]:
@@ -3043,7 +3314,7 @@ def process_audio_buffer(
     capture: AudioCapture | None = None,
     source: Optional[str] = None,
 ) -> tuple[TranscriptionResult, bytes]:
-    """Applies DC removal, 85Hz HPF, optional NSNet2 denoising, -16 dBFS RMS normalization + limiter, and Faster-Whisper ASR."""
+    """Applies DC removal, 85Hz HPF, bounded peak normalization, optional NSNet2 denoising, and Faster-Whisper ASR."""
     if len(pcm_bytes) < 3200:  # Less than 100ms
         return TranscriptionResult(
             status=TranscriptionStatus.NO_SPEECH,
@@ -3083,7 +3354,8 @@ def process_audio_buffer(
             capture.unavailable_reason = "electrical silence gate before denoising"
         print(
             f"[AUDIO-HEALTH] source={source_label} duration_s={duration_s:.2f} "
-            f"raw_rms={raw_rms:.4f} raw_peak={raw_peak:.4f} post_dsp_rms=0.0000"
+            f"raw_rms={raw_rms:.4f} raw_peak={raw_peak:.4f} "
+            f"post_dsp_rms=0.0000 post_dsp_peak=0.0000"
         )
         return TranscriptionResult(
             status=TranscriptionStatus.NO_SPEECH,
@@ -3097,7 +3369,10 @@ def process_audio_buffer(
             }
         ), pcm_bytes
 
-    # 3. Optional Server-side Denoising (disabled by default via ENABLE_NSNET2=false for A/B testing)
+    # 3. Bounded Peak Normalization (before NSNet2 & Faster-Whisper VAD) so quiet PDM speech reaches normal level
+    audio_float, gain_scale = _apply_bounded_peak_normalization(audio_float)
+
+    # 4. Optional Server-side Denoising (disabled by default via ENABLE_NSNET2=false for A/B testing)
     if ENABLE_NSNET2 and has_nsnet2 and nsnet2_denoiser is not None:
         try:
             audio_float = nsnet2_denoiser.enhance(audio_float, fs=16000, strength=DENOISE_STRENGTH)
@@ -3126,18 +3401,15 @@ def process_audio_buffer(
         except Exception as e:
             print(f"[WARN] NoiseReduce error: {e}")
 
-    audio_float = np.asarray(audio_float, dtype=np.float32)
+    audio_float = np.clip(np.asarray(audio_float, dtype=np.float32), -1.0, 1.0).astype(np.float32)
     if capture is not None:
         capture.snapshot("post_denoise_pre_gain", audio_float)
+        capture.gain = gain_scale
     denoised_peak = float(np.max(np.abs(audio_float)))
     denoised_rms = float(np.sqrt(np.mean(audio_float**2)))
 
-    # 4. Loudness / RMS Normalization (~ -16 dBFS) with soft-knee peak limiting
-    audio_float, gain_scale = _normalize_rms_with_limiter(audio_float)
-    if capture is not None:
-        capture.gain = gain_scale
-    post_norm_peak = float(np.max(np.abs(audio_float)))
-    post_norm_rms = float(np.sqrt(np.mean(audio_float**2)))
+    post_norm_peak = denoised_peak
+    post_norm_rms = denoised_rms
 
     # 5. Convert clean audio float back to 16-bit PCM bytes for playback in recordings
     clean_int16 = np.clip(audio_float * 32767.0, -32768, 32767).astype(np.int16)
@@ -3159,7 +3431,8 @@ def process_audio_buffer(
 
     print(
         f"[AUDIO-HEALTH] source={source_label} duration_s={duration_s:.2f} "
-        f"raw_rms={raw_rms:.4f} raw_peak={raw_peak:.4f} post_dsp_rms={post_norm_rms:.4f}"
+        f"raw_rms={raw_rms:.4f} raw_peak={raw_peak:.4f} "
+        f"post_dsp_rms={post_norm_rms:.4f} post_dsp_peak={post_norm_peak:.4f}"
     )
 
     # 6. Faster-Whisper Speech Recognition
@@ -3182,13 +3455,13 @@ def process_audio_buffer(
         "log_prob_threshold": -1.0,
         "compression_ratio_threshold": 2.4,
         "word_timestamps": False,
-        "vad_parameters": dict(threshold=0.25, min_speech_duration_ms=150, speech_pad_ms=350),
+        "vad_parameters": dict(threshold=0.30, min_speech_duration_ms=150, min_silence_duration_ms=400),
     }
-    if os.getenv("SECURELINK_USE_REVIEWED_HOTWORDS") == "1":
+    if os.getenv("SECURELINK_USE_REVIEWED_HOTWORDS") != "0":
         try:
-            hotwords = incident_store.transcription_hotwords()
+            hotwords = trainer_lexicon.get_hotwords(limit=25)
             if hotwords:
-                transcribe_kwargs["hotwords"] = ", ".join(hotwords)
+                transcribe_kwargs["hotwords"] = " ".join(hotwords)
         except Exception:
             logging.getLogger(__name__).warning("Training vocabulary unavailable for transcription")
 
@@ -3519,6 +3792,177 @@ def _has_uncertain_secondary_risk(
 
     return (len(reasons) > 0), reasons
 
+async def _finalize_incident_record(
+    *,
+    device_id: str,
+    source: str,
+    relayed_by: Optional[str],
+    websocket: Optional[WebSocket],
+    dur_sec: float,
+    audio_peak: float,
+    infer_dur: float,
+    pcm_to_save: bytes,
+    transcript: str,
+    original_transcript: str,
+    normalized_transcript: str,
+    score: float,
+    category: str,
+    intent: Optional[str],
+    transcription_status: str,
+    transcription_reason: Optional[str],
+    confidence_metrics: Dict[str, Any],
+    is_danger: bool,
+    is_uncertain: bool,
+    human_review_required: bool,
+    review_status: str,
+    stage1_score: float,
+    stage1_level: str,
+    gemini_outcome: Optional[GeminiVerificationOutcome],
+    gate_reasons: List[str],
+    matched_trainer_terms: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Dispatch TRIGGER:DANGER (only when verified DANGER), save WAV, persist SQLite incident, and broadcast."""
+    if not is_uncertain:
+        print(
+            f"[FINAL TRANSCRIPT] ({device_id} via {source} in {infer_dur:.2f}s, dur={dur_sec:.2f}s, peak={audio_peak:.2f}) "
+            f"-> \"{transcript}\""
+        )
+    if is_danger:
+        print(f"[THREAT] DANGER grade detected! Dispatching TRIGGER:DANGER to {device_id} (source: {source})...")
+        if source == "USB":
+            try:
+                delivered = usb_mgr.send_danger_trigger(device_id)
+                if not delivered:
+                    print(f"[THREAT-WARN] USB TRIGGER:DANGER failed or unavailable for {device_id}; continuing with WAV save and UI broadcast.")
+            except Exception as usb_err:
+                print(f"[THREAT-WARN] USB TRIGGER:DANGER exception for {device_id}: {usb_err}; continuing with WAV save and UI broadcast.")
+        elif source == "MOBILE_BLE_RELAY":
+            if websocket is not None:
+                try:
+                    await websocket.send_text(json.dumps({
+                        "event_type": "trigger_danger",
+                        "type": "trigger_danger",
+                        "pin_id": device_id
+                    }))
+                except Exception as e:
+                    print(f"[THREAT] Error notifying mobile relay: {e}")
+        else:
+            if websocket is not None:
+                try:
+                    await websocket.send_text("TRIGGER:DANGER")
+                except Exception as e:
+                    print(f"[THREAT] Error sending direct TRIGGER:DANGER: {e}")
+
+        for pin_ws, p_id in list(active_pins.items()):
+            if p_id == device_id and pin_ws != websocket:
+                try:
+                    await pin_ws.send_text("TRIGGER:DANGER")
+                except Exception:
+                    pass
+
+    incident_id = _generate_incident_id()
+    if device_id in registered_devices:
+        registered_devices[device_id]["latest_incident_id"] = incident_id
+    else:
+        registered_devices[device_id] = {
+            "latest_incident_id": incident_id,
+            "state": "ANALYZING SPEECH",
+            "online": (source in ("ESP32_DIRECT", "USB")),
+        }
+
+    wav_filename = f"{incident_id}.wav"
+    primary_ip = get_primary_ip()
+    active_tunnel = get_active_tunnel_url()
+    base_audio = active_tunnel if active_tunnel else f"http://{primary_ip}:8080"
+
+    audio_token_hash: Optional[str] = None
+    if is_uncertain:
+        wav_path = os.path.join(UNCERTAIN_REVIEW_AUDIO_DIR, wav_filename)
+        await asyncio.to_thread(save_wav, pcm_to_save, wav_path)
+        audio_token = _register_authorized_review_audio(incident_id, wav_filename, device_id)
+        audio_token_hash = hashlib.sha256(audio_token.encode("utf-8")).hexdigest()
+        audio_review_path = f"/api/review/audio/{incident_id}?token={audio_token}"
+        audio_url = f"{base_audio}{audio_review_path}"
+        local_audio_url = f"http://127.0.0.1:8080{audio_review_path}"
+        lan_audio_url = f"http://{primary_ip}:8080{audio_review_path}"
+        audio_authorized = True
+        avg_lp = confidence_metrics.get("avg_logprob")
+        print(
+            f"[ASR-REVIEW] Routed {incident_id} ({device_id} via {source}, "
+            f"status={transcription_status}, avg_logprob={avg_lp}) for human review"
+        )
+    else:
+        wav_path = os.path.join(AUDIO_RECORDINGS_DIR, wav_filename)
+        # Save the clean, denoised audio to WAV so playback is crystal-clear and fan-free
+        await asyncio.to_thread(save_wav, pcm_to_save, wav_path)
+        audio_review_path = None
+        audio_url = f"{base_audio}/recordings/audio/{wav_filename}"
+        local_audio_url = f"http://127.0.0.1:8080/recordings/audio/{wav_filename}"
+        lan_audio_url = f"http://{primary_ip}:8080/recordings/audio/{wav_filename}"
+        audio_authorized = False
+
+    level_str = (
+        "DANGER" if is_danger
+        else ("THREAT" if float(score) >= 4.0 else ("WARNING" if float(score) >= 2.0 else "NORMAL"))
+    )
+    gemini_meta = (
+        gemini_outcome.to_metadata_dict()
+        if gemini_outcome is not None
+        else skipped_stage2_metadata(gate_reasons)
+    )
+    incident_payload = {
+        "event_type": "incident",
+        "id": incident_id,
+        "device_id": device_id,
+        "score": float(score),
+        "level": level_str,
+        "category": category,
+        "intent": intent,
+        "transcript": transcript,
+        "original_transcript": original_transcript,
+        "normalized_transcript": normalized_transcript,
+        "transcription_status": transcription_status,
+        "transcription_reason": transcription_reason,
+        "confidence": confidence_metrics,
+        "human_review_required": human_review_required,
+        "review_status": review_status,
+        "reviewer_notes": "",
+        "reviewed_by": None,
+        "reviewed_at": None,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "audio": True,
+        "audio_authorized": audio_authorized,
+        "audio_url": audio_url,
+        "local_audio_url": local_audio_url,
+        "lan_audio_url": lan_audio_url,
+        "audio_file": wav_filename,
+        "video": is_danger,
+        "duration": f"00:{max(1, int(dur_sec)):02d}",
+        "source": source,
+        "relayed_by": relayed_by,
+        "stage1_score": float(stage1_score),
+        "stage1_level": stage1_level,
+        **({"matched_trainer_terms": [str(m.get("term")) for m in matched_trainer_terms if m.get("term")]} if matched_trainer_terms else {}),
+        **gemini_meta,
+    }
+    if audio_review_path is not None:
+        incident_payload["audio_review_url"] = audio_review_path
+
+    try:
+        incident_payload = incident_store.save_incident(
+            incident_payload,
+            audio_token_hash=audio_token_hash,
+        )
+    except Exception as store_err:
+        print(f"[STORE-WARN] Failed to persist incident {incident_id}: {store_err}")
+
+    recent_incidents.append(incident_payload)
+    if is_uncertain:
+        recent_uncertain_reviews.append(incident_payload)
+    await broadcast_to_ui(incident_payload)
+    return incident_payload
+
+
 async def handle_completed_audio(
     device_id: str,
     pcm_bytes: bytes,
@@ -3618,14 +4062,33 @@ async def handle_completed_audio(
                 )
                 score, category = eval_result
                 assessment = eval_result if hasattr(eval_result, "level") else None
+                stage1_score = float(score)
+                ctx = getattr(assessment, "context", None) if assessment is not None else None
+                bert_used = bool(getattr(ctx, "model_used", False)) if ctx is not None else False
+                bert_label = getattr(ctx, "model_label", None) if ctx is not None else None
+                bert_conf = getattr(ctx, "model_confidence", None) if ctx is not None else None
+                bert_suspicious_prob = extract_bert_suspicious_prob(assessment)
+                stage1_level = (
+                    getattr(assessment, "level", "UNKNOWN")
+                    if assessment is not None
+                    else (
+                        "DANGER" if stage1_score >= 8.0
+                        else ("THREAT" if stage1_score >= 4.0 else ("WARNING" if stage1_score >= 2.0 else "NORMAL"))
+                    )
+                )
 
-                is_harmful = (category != "Conversational") or (float(score) >= 2.0)
+                is_harmful = (category != "Conversational") or (stage1_score >= 2.0)
+                matched_trainer_terms = trainer_lexicon.match_transcript(
+                    original_transcript,
+                    normalized_transcript,
+                )
+                has_matched_trainer_term = len(matched_trainer_terms) > 0
                 uncertain_risk_reasons: List[str] = []
                 should_escalate_uncertain = False
                 if is_uncertain:
                     uncertain_has_risk, uncertain_risk_reasons = _has_uncertain_secondary_risk(
                         normalized_transcript=normalized_transcript,
-                        score=float(score),
+                        score=stage1_score,
                         category=category,
                         assessment=assessment,
                         audio_rms=audio_rms,
@@ -3634,187 +4097,303 @@ async def handle_completed_audio(
                     )
                     should_escalate_uncertain = uncertain_has_risk
 
+                should_verify, gate_reasons = gemini_verifier.should_invoke(
+                    duration_sec=dur_sec,
+                    audio_rms=audio_rms,
+                    audio_peak=audio_peak,
+                    stage1_level=str(stage1_level),
+                    stage1_score=stage1_score,
+                    stage1_category=category,
+                    is_harmful=is_harmful,
+                    should_escalate_uncertain=should_escalate_uncertain,
+                    bert_suspicious_prob=bert_suspicious_prob,
+                    audio_quality=result.audio_quality,
+                    matched_trainer_terms=matched_trainer_terms,
+                )
+
                 if source == "ESP32_DIRECT":
-                    ctx = getattr(assessment, "context", None) if assessment is not None else None
-                    bert_used = bool(getattr(ctx, "model_used", False)) if ctx is not None else False
-                    bert_label = getattr(ctx, "model_label", None) if ctx is not None else None
-                    bert_conf = getattr(ctx, "model_confidence", None) if ctx is not None else None
-                    v4_level = getattr(assessment, "level", "UNKNOWN") if assessment is not None else "UNKNOWN"
                     # Preserve privacy: never echo ordinary/benign speech text to stdout logs
                     transcript_info = (
                         f'transcript="{original_transcript}"'
-                        if (is_harmful or should_escalate_uncertain)
+                        if (is_harmful or should_escalate_uncertain or has_matched_trainer_term)
                         else f"transcript_chars={len(original_transcript)}"
                     )
                     risk_info = f" secondary_risk={uncertain_risk_reasons}" if is_uncertain else ""
+                    trainer_info = (
+                        f" trainer_matches={[m.get('term') for m in matched_trainer_terms]}"
+                        if has_matched_trainer_term
+                        else ""
+                    )
                     print(
                         f"[WIFI-DEBUG] ({device_id}) pcm_bytes={len(pcm_bytes)} dur={dur_sec:.2f}s "
                         f"peak={audio_peak:.4f} rms={audio_rms:.4f} status={result.status.value} "
-                        f"v4_score={float(score):.2f} v4_level={v4_level} category={category} "
-                        f"bert_used={bert_used} bert_label={bert_label} bert_conf={bert_conf}{risk_info} "
-                        f"{transcript_info}"
+                        f"v4_score={stage1_score:.2f} v4_level={stage1_level} category={category} "
+                        f"bert_used={bert_used} bert_label={bert_label} bert_conf={bert_conf} "
+                        f"stage2_gate={should_verify}{trainer_info}{risk_info} {transcript_info}"
                     )
 
-                if (not should_escalate_uncertain) and (not is_harmful):
+                if (not should_verify) and (not should_escalate_uncertain) and (not is_harmful):
                     if is_uncertain:
                         print(
                             f"[ASR-ORDINARY] ({device_id} via {source}) Low-confidence utterance discarded as "
                             f"ORDINARY_CONVERSATION (no secondary risk indicator; peak={audio_peak:.3f}, rms={audio_rms:.3f})."
                         )
-                    ordinary_speech_preview.publish(original_transcript, "Conversational", float(score))
+                    ordinary_speech_preview.publish(original_transcript, "Conversational", stage1_score)
                     transcript = ""
                     return
 
-                if should_escalate_uncertain:
-                    # Uncertain transcripts with secondary risk route for human review and are strictly capped < DANGER.
-                    score = round(min(max(float(score), 2.0), 6.5), 1)
-                    if category == "Conversational":
-                        category = "Uncertain Transcription (Needs Review)"
-                    elif "(Uncertain)" not in category:
-                        category = f"{category} (Uncertain)"
-                    is_danger = False
-                    human_review_required = True
-                    review_status = "PENDING_REVIEW"
-                else:
-                    score = float(score)
-                    is_danger = score >= 8.0
-                    human_review_required = bool(getattr(assessment, "human_review_required", False))
-                    review_status = "PENDING_REVIEW" if human_review_required else "NONE"
+                gemini_outcome: Optional[GeminiVerificationOutcome] = None
+                if should_verify:
+                    custom_slang_lexicon = trainer_lexicon.get_flagged_entries()
+                    gemini_outcome = await asyncio.to_thread(
+                        gemini_verifier.verify_audio,
+                        device_id=device_id,
+                        pcm_bytes=pcm_bytes,
+                        whisper_transcript=original_transcript,
+                        stage1_level=str(stage1_level),
+                        stage1_score=stage1_score,
+                        stage1_category=category,
+                        bert_label=bert_label,
+                        bert_confidence=bert_conf,
+                        bert_suspicious_prob=bert_suspicious_prob,
+                        audio_rms=audio_rms,
+                        audio_peak=audio_peak,
+                        duration_sec=dur_sec,
+                        gate_reasons=gate_reasons,
+                        custom_slang_lexicon=custom_slang_lexicon,
+                        matched_trainer_terms=matched_trainer_terms,
+                    )
+                    await broadcast_to_ui({
+                        "event_type": "gemini_health_update",
+                        "gemini_health": gemini_verifier.get_health(),
+                    })
 
-                if not should_escalate_uncertain:
-                    print(f"[FINAL TRANSCRIPT] ({device_id} via {source} in {infer_dur:.2f}s, dur={dur_sec:.2f}s, peak={audio_peak:.2f}) -> \"{original_transcript}\"")
-                if is_danger:
-                    print(f"[THREAT] DANGER grade detected! Dispatching TRIGGER:DANGER to {device_id} (source: {source})...")
-                    if source == "USB":
-                        try:
-                            delivered = usb_mgr.send_danger_trigger(device_id)
-                            if not delivered:
-                                print(f"[THREAT-WARN] USB TRIGGER:DANGER failed or unavailable for {device_id}; continuing with WAV save and UI broadcast.")
-                        except Exception as usb_err:
-                            print(f"[THREAT-WARN] USB TRIGGER:DANGER exception for {device_id}: {usb_err}; continuing with WAV save and UI broadcast.")
-                    elif source == "MOBILE_BLE_RELAY":
-                        if websocket is not None:
-                            try:
-                                await websocket.send_text(json.dumps({
-                                    "event_type": "trigger_danger",
-                                    "type": "trigger_danger",
-                                    "pin_id": device_id
-                                }))
-                            except Exception as e:
-                                print(f"[THREAT] Error notifying mobile relay: {e}")
+                if gemini_outcome is not None and gemini_outcome.verified and gemini_outcome.result is not None:
+                    g_res = gemini_outcome.result
+                    effective_transcript = g_res.gemini_transcript.strip() or original_transcript
+                    if g_res.decision in ("NORMAL", "SAFE"):
+                        print(
+                            f"[GEMINI-STAGE2] ({device_id} via {source}) Verified NORMAL "
+                            f"(model={gemini_outcome.model_used}, tone={g_res.voice_tone}, conf={g_res.confidence:.2f})"
+                        )
+                        ordinary_speech_preview.publish(
+                            effective_transcript,
+                            "Conversational",
+                            0.0,
+                            stage2=gemini_outcome.to_metadata_dict()["stage2"],
+                        )
+                        transcript = ""
+                        return
+                    if g_res.decision == "WARNING":
+                        is_danger = False
+                        score = round(min(max(stage1_score, 2.5), 3.9), 1)
+                        if category == "Conversational":
+                            category = (
+                                str(matched_trainer_terms[0].get("category") or "School-Flagged Custom Slang")
+                                if has_matched_trainer_term
+                                else "Gemini Tone Verification (Warning)"
+                            )
+                        human_review_required = True
+                        review_status = "PENDING_REVIEW"
+                        transcript = effective_transcript
+                        print(
+                            f"[GEMINI-STAGE2] ({device_id} via {source}) Verified WARNING "
+                            f"(model={gemini_outcome.model_used}, tone={g_res.voice_tone}, conf={g_res.confidence:.2f}, reason={g_res.context_reason})"
+                        )
+                    elif g_res.decision == "THREAT":
+                        is_danger = False
+                        score = round(min(max(stage1_score, 5.5), 7.8), 1)
+                        if category == "Conversational":
+                            category = (
+                                str(matched_trainer_terms[0].get("category") or "School-Flagged Custom Slang")
+                                if has_matched_trainer_term
+                                else "Gemini Tone Verification (Threat)"
+                            )
+                        human_review_required = True
+                        review_status = "PENDING_REVIEW"
+                        transcript = effective_transcript
+                        print(
+                            f"[GEMINI-STAGE2] ({device_id} via {source}) Verified THREAT "
+                            f"(model={gemini_outcome.model_used}, tone={g_res.voice_tone}, conf={g_res.confidence:.2f}, reason={g_res.context_reason})"
+                        )
                     else:
-                        if websocket is not None:
-                            try:
-                                await websocket.send_text("TRIGGER:DANGER")
-                            except Exception as e:
-                                print(f"[THREAT] Error sending direct TRIGGER:DANGER: {e}")
-
-                    for pin_ws, p_id in list(active_pins.items()):
-                        if p_id == device_id and pin_ws != websocket:
-                            try:
-                                await pin_ws.send_text("TRIGGER:DANGER")
-                            except Exception:
-                                pass
-
-                incident_id = _generate_incident_id()
-                if device_id in registered_devices:
-                    registered_devices[device_id]["latest_incident_id"] = incident_id
+                        is_danger = True
+                        score = round(max(stage1_score, 8.5), 1)
+                        if category in ("Conversational", "Acoustic Spike") or "(Uncertain)" in category:
+                            category = (
+                                str(matched_trainer_terms[0].get("category") or "Verified Physical Threat / Distress")
+                                if has_matched_trainer_term
+                                else "Verified Physical Threat / Distress"
+                            )
+                        human_review_required = bool(getattr(assessment, "human_review_required", False))
+                        review_status = "PENDING_REVIEW" if human_review_required else "NONE"
+                        transcript = effective_transcript
+                        print(
+                            f"[GEMINI-STAGE2] ({device_id} via {source}) Confirmed DANGER "
+                            f"(model={gemini_outcome.model_used}, tone={g_res.voice_tone}, conf={g_res.confidence:.2f}, reason={g_res.context_reason})"
+                        )
                 else:
-                    registered_devices[device_id] = {
-                        "latest_incident_id": incident_id,
-                        "state": "ANALYZING SPEECH",
-                        "online": (source in ("ESP32_DIRECT", "USB"))
-                    }
+                    if (not should_escalate_uncertain) and (not is_harmful) and (not has_matched_trainer_term):
+                        stage2_fallback = (
+                            gemini_outcome.to_metadata_dict()["stage2"]
+                            if gemini_outcome is not None
+                            else None
+                        )
+                        ordinary_speech_preview.publish(
+                            original_transcript,
+                            "Conversational",
+                            stage1_score,
+                            stage2=stage2_fallback,
+                        )
+                        transcript = ""
+                        return
+                    if should_escalate_uncertain:
+                        # Uncertain transcripts with secondary risk route for human review and are strictly capped < DANGER.
+                        score = round(min(max(stage1_score, 2.0), 6.5), 1)
+                        if category == "Conversational":
+                            category = "Uncertain Transcription (Needs Review)"
+                        elif "(Uncertain)" not in category:
+                            category = f"{category} (Uncertain)"
+                        is_danger = False
+                        human_review_required = True
+                        review_status = "PENDING_REVIEW"
+                    elif has_matched_trainer_term and not is_harmful:
+                        score = 3.0
+                        if category == "Conversational":
+                            category = str(
+                                matched_trainer_terms[0].get("category") or "School-Flagged Custom Slang"
+                            )
+                        is_danger = False
+                        human_review_required = True
+                        review_status = "PENDING_REVIEW"
+                    else:
+                        score = stage1_score
+                        is_danger = score >= 8.0
+                        human_review_required = bool(getattr(assessment, "human_review_required", False))
+                        review_status = "PENDING_REVIEW" if human_review_required else "NONE"
 
-                wav_filename = f"{incident_id}.wav"
-                primary_ip = get_primary_ip()
-                active_tunnel = get_active_tunnel_url()
-                base_audio = active_tunnel if active_tunnel else f"http://{primary_ip}:8080"
-
-                audio_token_hash: Optional[str] = None
-                if is_uncertain:
-                    wav_path = os.path.join(UNCERTAIN_REVIEW_AUDIO_DIR, wav_filename)
-                    await asyncio.to_thread(save_wav, clean_pcm, wav_path)
-                    audio_token = _register_authorized_review_audio(incident_id, wav_filename, device_id)
-                    audio_token_hash = hashlib.sha256(audio_token.encode("utf-8")).hexdigest()
-                    audio_review_path = f"/api/review/audio/{incident_id}?token={audio_token}"
-                    audio_url = f"{base_audio}{audio_review_path}"
-                    local_audio_url = f"http://127.0.0.1:8080{audio_review_path}"
-                    lan_audio_url = f"http://{primary_ip}:8080{audio_review_path}"
-                    audio_authorized = True
-                    avg_lp = (result.metrics or {}).get("avg_logprob")
-                    print(
-                        f"[ASR-REVIEW] Routed {incident_id} ({device_id} via {source}, "
-                        f"status={result.status.value}, avg_logprob={avg_lp}) for human review"
-                    )
-                else:
-                    wav_path = os.path.join(AUDIO_RECORDINGS_DIR, wav_filename)
-                    # Save the clean, denoised audio to WAV so playback is crystal-clear and fan-free
-                    await asyncio.to_thread(save_wav, clean_pcm, wav_path)
-                    audio_review_path = None
-                    audio_url = f"{base_audio}/recordings/audio/{wav_filename}"
-                    local_audio_url = f"http://127.0.0.1:8080/recordings/audio/{wav_filename}"
-                    lan_audio_url = f"http://{primary_ip}:8080/recordings/audio/{wav_filename}"
-                    audio_authorized = False
-
-                level_str = (
-                    "DANGER" if is_danger
-                    else ("THREAT" if float(score) >= 4.0 else ("WARNING" if float(score) >= 2.0 else "NORMAL"))
+                await _finalize_incident_record(
+                    device_id=device_id,
+                    source=source,
+                    relayed_by=relayed_by,
+                    websocket=websocket,
+                    dur_sec=dur_sec,
+                    audio_peak=audio_peak,
+                    infer_dur=infer_dur,
+                    pcm_to_save=clean_pcm,
+                    transcript=transcript,
+                    original_transcript=original_transcript,
+                    normalized_transcript=normalized_transcript,
+                    score=float(score),
+                    category=category,
+                    intent=assessment.intent.value if assessment is not None else None,
+                    transcription_status=result.status.value,
+                    transcription_reason=result.reason,
+                    confidence_metrics=dict(result.metrics or {}),
+                    is_danger=is_danger,
+                    is_uncertain=is_uncertain,
+                    human_review_required=human_review_required,
+                    review_status=review_status,
+                    stage1_score=stage1_score,
+                    stage1_level=str(stage1_level),
+                    gemini_outcome=gemini_outcome,
+                    gate_reasons=gate_reasons,
+                    matched_trainer_terms=matched_trainer_terms,
                 )
-                incident_payload = {
-                    "event_type": "incident",
-                    "id": incident_id,
-                    "device_id": device_id,
-                    "score": float(score),
-                    "level": level_str,
-                    "category": category,
-                    "intent": assessment.intent.value if assessment is not None else None,
-                    "transcript": original_transcript,
-                    "original_transcript": original_transcript,
-                    "normalized_transcript": normalized_transcript,
-                    "transcription_status": result.status.value,
-                    "transcription_reason": result.reason,
-                    "confidence": dict(result.metrics or {}),
-                    "human_review_required": human_review_required,
-                    "review_status": review_status,
-                    "reviewer_notes": "",
-                    "reviewed_by": None,
-                    "reviewed_at": None,
-                    "created_at": datetime.now(timezone.utc).isoformat(),
-                    "audio": True,
-                    "audio_authorized": audio_authorized,
-                    "audio_url": audio_url,
-                    "local_audio_url": local_audio_url,
-                    "lan_audio_url": lan_audio_url,
-                    "audio_file": wav_filename,
-                    "video": is_danger,
-                    "duration": f"00:{max(1, int(dur_sec)):02d}",
-                    "source": source,
-                    "relayed_by": relayed_by,
-                }
-                if audio_review_path is not None:
-                    incident_payload["audio_review_url"] = audio_review_path
-
-                try:
-                    incident_payload = incident_store.save_incident(
-                        incident_payload,
-                        audio_token_hash=audio_token_hash,
-                    )
-                except Exception as store_err:
-                    print(f"[STORE-WARN] Failed to persist incident {incident_id}: {store_err}")
-
-                recent_incidents.append(incident_payload)
-                if is_uncertain:
-                    recent_uncertain_reviews.append(incident_payload)
-                await broadcast_to_ui(incident_payload)
             else:
                 transcript = ""
-                print(f"[ASR] ({device_id} via {source} in {infer_dur:.2f}s) Audio ({dur_sec:.2f}s, peak={audio_peak:.2f}) -> Status: {result.status.value}")
-                if source == "ESP32_DIRECT":
-                    print(
-                        f"[WIFI-DEBUG] ({device_id}) pcm_bytes={len(pcm_bytes)} dur={dur_sec:.2f}s "
-                        f"peak={audio_peak:.4f} status={result.status.value} reason={result.reason}"
+                should_verify, gate_reasons = gemini_verifier.should_invoke(
+                    duration_sec=dur_sec,
+                    audio_rms=audio_rms,
+                    audio_peak=audio_peak,
+                    stage1_level="NORMAL",
+                    stage1_score=0.0,
+                    stage1_category="Acoustic Spike",
+                    is_harmful=False,
+                    should_escalate_uncertain=False,
+                    bert_suspicious_prob=None,
+                    audio_quality=result.audio_quality,
+                )
+                gemini_outcome = None
+                if should_verify:
+                    gemini_outcome = await asyncio.to_thread(
+                        gemini_verifier.verify_audio,
+                        device_id=device_id,
+                        pcm_bytes=pcm_bytes,
+                        whisper_transcript="",
+                        stage1_level="NORMAL",
+                        stage1_score=0.0,
+                        stage1_category="Acoustic Spike",
+                        audio_rms=audio_rms,
+                        audio_peak=audio_peak,
+                        duration_sec=dur_sec,
+                        gate_reasons=gate_reasons,
+                        custom_slang_lexicon=trainer_lexicon.get_flagged_entries(),
                     )
+                    await broadcast_to_ui({
+                        "event_type": "gemini_health_update",
+                        "gemini_health": gemini_verifier.get_health(),
+                    })
+
+                if (
+                    gemini_outcome is not None
+                    and gemini_outcome.verified
+                    and gemini_outcome.result is not None
+                    and gemini_outcome.result.decision in ("WARNING", "THREAT", "DANGER")
+                ):
+                    g_res = gemini_outcome.result
+                    is_danger = (g_res.decision == "DANGER")
+                    score = 8.5 if is_danger else (5.5 if g_res.decision == "THREAT" else 3.2)
+                    category = (
+                        "Verified Acoustic Distress / Threat"
+                        if is_danger
+                        else ("Acoustic Verbal Threat (Review)" if g_res.decision == "THREAT" else "Acoustic Distress (Warning)")
+                    )
+                    transcript = g_res.gemini_transcript.strip() or "[Acoustic Distress / Shouting Detected]"
+                    pcm_to_save = clean_pcm if len(clean_pcm) >= 2 else pcm_bytes
+                    print(
+                        f"[GEMINI-STAGE2] ({device_id} via {source}) Acoustic spike verified {g_res.decision} "
+                        f"(model={gemini_outcome.model_used}, tone={g_res.voice_tone}, conf={g_res.confidence:.2f})"
+                    )
+                    await _finalize_incident_record(
+                        device_id=device_id,
+                        source=source,
+                        relayed_by=relayed_by,
+                        websocket=websocket,
+                        dur_sec=dur_sec,
+                        audio_peak=audio_peak,
+                        infer_dur=infer_dur,
+                        pcm_to_save=pcm_to_save,
+                        transcript=transcript,
+                        original_transcript=transcript,
+                        normalized_transcript=_normalize_transcript_for_analysis(transcript),
+                        score=score,
+                        category=category,
+                        intent=None,
+                        transcription_status=result.status.value,
+                        transcription_reason=result.reason,
+                        confidence_metrics=dict(result.metrics or {}),
+                        is_danger=is_danger,
+                        is_uncertain=False,
+                        human_review_required=(not is_danger),
+                        review_status="NONE" if is_danger else "PENDING_REVIEW",
+                        stage1_score=0.0,
+                        stage1_level="NORMAL",
+                        gemini_outcome=gemini_outcome,
+                        gate_reasons=gate_reasons,
+                    )
+                else:
+                    if gemini_outcome is not None and gemini_outcome.verified and gemini_outcome.result is not None:
+                        print(
+                            f"[GEMINI-STAGE2] ({device_id} via {source}) Acoustic spike verified NORMAL "
+                            f"(model={gemini_outcome.model_used}, tone={gemini_outcome.result.voice_tone})"
+                        )
+                    print(f"[ASR] ({device_id} via {source} in {infer_dur:.2f}s) Audio ({dur_sec:.2f}s, peak={audio_peak:.2f}) -> Status: {result.status.value}")
+                    if source == "ESP32_DIRECT":
+                        print(
+                            f"[WIFI-DEBUG] ({device_id}) pcm_bytes={len(pcm_bytes)} dur={dur_sec:.2f}s "
+                            f"peak={audio_peak:.4f} status={result.status.value} reason={result.reason}"
+                        )
     except Exception as infer_err:
         print(f"[ASR-ERR] handle_completed_audio failed for {device_id} (source={source}): {infer_err}")
         traceback.print_exc()
@@ -4141,10 +4720,8 @@ async def pin_websocket_endpoint(websocket: WebSocket):
         rate_window_start = time.time()
         bytes_in_window = 0
 
-        # Streaming audio chunking: Process 4-second blocks with 1-second overlap
-        # Minimizes continuous-speech alert latency and avoids mid-word truncations
-        CHUNK_LIMIT_BYTES = 128000 # 4.0s @ 16kHz 16-bit mono
-        OVERLAP_BYTES = 32000      # 1.0s overlap
+        # Streaming audio limit: user-configured 5..12s (32,000 B/s) or 0 = No Limit (120s safety cap)
+        WIFI_UNLIMITED_SAFETY_CAP_BYTES = 120 * 32000  # 3,840,000 bytes (120s OOM safety cap)
         wifi_stream_start_ts = None
 
         async def _dispatch_wifi_audio(pcm_payload: bytes, trigger_label: str, started_ts: Optional[float]):
@@ -4223,6 +4800,10 @@ async def pin_websocket_endpoint(websocket: WebSocket):
                 print(f"[WS-MUTE] Re-applied CMD:MUTE to reconnected pin {device_id}.")
             except Exception as mute_err:
                 print(f"[WS-MUTE-ERR] Failed to re-apply CMD:MUTE to {device_id}: {mute_err}")
+        try:
+            await websocket.send_text(f"CONFIG:MAX_STREAM:{max_stream_duration_sec}")
+        except Exception as cfg_err:
+            print(f"[CFG-ERR] Failed to sync max stream duration to {device_id}: {cfg_err}")
 
         await broadcast_to_clients({"event_type": "device_update", "device": registered_devices[device_id]})
         print(f"\n[WS-PIN] {device_id} connected and authenticated from {client_ip}. Audio stream established.")
@@ -4415,15 +4996,21 @@ async def pin_websocket_endpoint(websocket: WebSocket):
                     registered_devices[device_id]["lastSeen"] = "Streaming voice..."
                     await broadcast_to_ui({"event_type": "device_update", "device": registered_devices[device_id]})
 
-                # Continuous speech chunking: Process in 4-second blocks with 1-second overlap
-                if len(audio_accumulator) >= CHUNK_LIMIT_BYTES:
-                    pcm_chunk = bytes(audio_accumulator[:CHUNK_LIMIT_BYTES])
-                    # Retain 1-second overlap for boundary continuity
-                    audio_accumulator = bytearray(audio_accumulator[CHUNK_LIMIT_BYTES - OVERLAP_BYTES:])
+                # Flush at configured max stream duration (5..12s) or 120s OOM safety cap when set to No Limit (0)
+                if max_stream_duration_sec > 0:
+                    limit_bytes = max_stream_duration_sec * 32000
+                    if len(audio_accumulator) >= limit_bytes:
+                        pcm_chunk = bytes(audio_accumulator[:limit_bytes])
+                        audio_accumulator = bytearray(audio_accumulator[limit_bytes:])
+                        started_ts = wifi_stream_start_ts
+                        wifi_stream_start_ts = time.monotonic()
+                        asyncio.create_task(_dispatch_wifi_audio(pcm_chunk, "MAX_DURATION_FLUSH", started_ts))
+                elif len(audio_accumulator) >= WIFI_UNLIMITED_SAFETY_CAP_BYTES:
+                    pcm_chunk = bytes(audio_accumulator[:WIFI_UNLIMITED_SAFETY_CAP_BYTES])
+                    audio_accumulator = bytearray(audio_accumulator[WIFI_UNLIMITED_SAFETY_CAP_BYTES:])
                     started_ts = wifi_stream_start_ts
                     wifi_stream_start_ts = time.monotonic()
-                    # Dispatch inference asynchronously so live socket reading never blocks
-                    asyncio.create_task(_dispatch_wifi_audio(pcm_chunk, "CHUNK_FLUSH", started_ts))
+                    asyncio.create_task(_dispatch_wifi_audio(pcm_chunk, "SAFETY_CAP_FLUSH", started_ts))
 
     except WebSocketDisconnect as e:
         print(f"\n[WS-PIN] {device_id} WebSocketDisconnect (code={e.code}, reason={getattr(e, 'reason', '')!r}).")

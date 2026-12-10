@@ -15,10 +15,55 @@ import java.io.FileOutputStream
 class MainActivity : FlutterActivity() {
     companion object {
         private const val NATIVE_SHARE_CHANNEL = "securelink/native_share"
+        private const val BLE_KEEPALIVE_CHANNEL = "securelink/ble_keepalive"
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, BLE_KEEPALIVE_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "start" -> {
+                        val pinName = call.argument<String>("pinName") ?: "SecureLink Pin"
+                        try {
+                            val svcIntent = Intent(this, BleKeepAliveService::class.java).apply {
+                                action = BleKeepAliveService.ACTION_START
+                                putExtra(BleKeepAliveService.EXTRA_PIN_NAME, pinName)
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                startForegroundService(svcIntent)
+                            } else {
+                                startService(svcIntent)
+                            }
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+
+                    "stop" -> {
+                        try {
+                            val svcIntent = Intent(this, BleKeepAliveService::class.java).apply {
+                                action = BleKeepAliveService.ACTION_STOP
+                            }
+                            stopService(svcIntent)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+
+                    "moveToBackground" -> {
+                        try {
+                            result.success(moveTaskToBack(true))
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NATIVE_SHARE_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {

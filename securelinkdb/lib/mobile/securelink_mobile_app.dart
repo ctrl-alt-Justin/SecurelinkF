@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../services/ble_provisioning_service.dart';
 import 'screens/incidents_screen.dart';
 import 'services/mobile_server_service.dart';
 import 'widgets/mobile_components.dart';
@@ -21,20 +22,27 @@ class SecureLinkMobileApp extends StatefulWidget {
   State<SecureLinkMobileApp> createState() => _SecureLinkMobileAppState();
 }
 
-class _SecureLinkMobileAppState extends State<SecureLinkMobileApp> {
+class _SecureLinkMobileAppState extends State<SecureLinkMobileApp>
+    with WidgetsBindingObserver {
   final MobileServerService _serverService = MobileServerService();
+  final BleProvisioningService _bleService = BleProvisioningService();
   bool _showSplash = true;
   double _splashOpacity = 1.0;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.initialHost != null) {
       _serverService.updateHost(widget.initialHost!, widget.initialPort);
     } else {
       _serverService.connect();
     }
     _serverService.addListener(_onServiceChanged);
+    _bleService.addListener(_onServiceChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _bleService.autoReconnectSavedPin(silent: true);
+    });
 
     Future.delayed(const Duration(milliseconds: 1800), () {
       if (mounted) {
@@ -50,8 +58,17 @@ class _SecureLinkMobileAppState extends State<SecureLinkMobileApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _serverService.removeListener(_onServiceChanged);
+    _bleService.removeListener(_onServiceChanged);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _bleService.onAppResumed();
+    }
   }
 
   void _onServiceChanged() {
@@ -114,40 +131,48 @@ class _SecureLinkMobileAppState extends State<SecureLinkMobileApp> {
         useMaterial3: true,
       ),
       home: Builder(
-        builder: (homeCtx) => Stack(
-          children: [
-            Scaffold(
-              backgroundColor: MobileDesignSystem.bgDark,
-              resizeToAvoidBottomInset: true,
-              body: Column(
-                children: [
-                  if (_serverService.latestAlert != null)
-                    SafeArea(
-                      bottom: false,
-                      child: _buildUrgentAlertBanner(
-                        homeCtx,
-                        _serverService.latestAlert!,
+        builder: (homeCtx) => PopScope(
+          canPop: !_bleService.isPinConnected,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && _bleService.isPinConnected) {
+              _bleService.moveAppToBackground();
+            }
+          },
+          child: Stack(
+            children: [
+              Scaffold(
+                backgroundColor: MobileDesignSystem.bgDark,
+                resizeToAvoidBottomInset: true,
+                body: Column(
+                  children: [
+                    if (_serverService.latestAlert != null)
+                      SafeArea(
+                        bottom: false,
+                        child: _buildUrgentAlertBanner(
+                          homeCtx,
+                          _serverService.latestAlert!,
+                        ),
+                      ),
+                    Expanded(
+                      child: LiveMonitorScreen(
+                        service: _serverService,
+                        onOpenPairingModal: () => _openPairCentralSystem(homeCtx),
                       ),
                     ),
-                  Expanded(
-                    child: LiveMonitorScreen(
-                      service: _serverService,
-                      onOpenPairingModal: () => _openPairCentralSystem(homeCtx),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (_showSplash)
-              Positioned.fill(
-                child: AnimatedOpacity(
-                  opacity: _splashOpacity,
-                  duration: const Duration(milliseconds: 300),
-                  curve: Curves.easeOut,
-                  child: const MobileSplashScreen(),
+                  ],
                 ),
               ),
-          ],
+              if (_showSplash)
+                Positioned.fill(
+                  child: AnimatedOpacity(
+                    opacity: _splashOpacity,
+                    duration: const Duration(milliseconds: 300),
+                    curve: Curves.easeOut,
+                    child: const MobileSplashScreen(),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

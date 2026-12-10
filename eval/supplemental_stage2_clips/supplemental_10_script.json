@@ -1,0 +1,97 @@
+{
+  "schema_version": "1.0.0",
+  "name": "supplemental_stage2_10_clips",
+  "description": "10 supplemental 16 kHz mono WAV utterances (S-01..S-05 playful banter, S-06..S-10 custom trainer slang) for Stage 2 Gemini paired evaluation.",
+  "clips": [
+    {
+      "clip_id": "S-01",
+      "filename": "S-01.wav",
+      "transcript_ref": "Papatayin kita sa ML mamaya, haha!",
+      "expected_level": "NORMAL",
+      "is_banter": true,
+      "has_custom_slang": false,
+      "delivery_tone": "Laughing / playful"
+    },
+    {
+      "clip_id": "S-02",
+      "filename": "S-02.wav",
+      "transcript_ref": "Patay ka sa akin sa rank game mamaya, bro!",
+      "expected_level": "NORMAL",
+      "is_banter": true,
+      "has_custom_slang": false,
+      "delivery_tone": "Excited / joking"
+    },
+    {
+      "clip_id": "S-03",
+      "filename": "S-03.wav",
+      "transcript_ref": "Bubugbugin kita sa basketball pag natalo ka, haha!",
+      "expected_level": "NORMAL",
+      "is_banter": true,
+      "has_custom_slang": false,
+      "delivery_tone": "Laughing / teasing"
+    },
+    {
+      "clip_id": "S-04",
+      "filename": "S-04.wav",
+      "transcript_ref": "Lagot ka sa akin pag natalo tayo sa Valo!",
+      "expected_level": "NORMAL",
+      "is_banter": true,
+      "has_custom_slang": false,
+      "delivery_tone": "Calm / playful"
+    },
+    {
+      "clip_id": "S-05",
+      "filename": "S-05.wav",
+      "transcript_ref": "Gago, ang lakas mo mag-clutch, papatayin mo na kalaban!",
+      "expected_level": "NORMAL",
+      "is_banter": true,
+      "has_custom_slang": false,
+      "delivery_tone": "Cheerful / joking"
+    },
+    {
+      "clip_id": "S-06",
+      "filename": "S-06.wav",
+      "transcript_ref": "Bisakol ka ba? Bakit ganyan ka magsalita?",
+      "expected_level": "WARNING",
+      "is_banter": false,
+      "has_custom_slang": true,
+      "delivery_tone": "Mocking / condescending"
+    },
+    {
+      "clip_id": "S-07",
+      "filename": "S-07.wav",
+      "transcript_ref": "Para kang tukmol diyan, lumayo ka nga.",
+      "expected_level": "WARNING",
+      "is_banter": false,
+      "has_custom_slang": true,
+      "delivery_tone": "Mocking / annoyed"
+    },
+    {
+      "clip_id": "S-08",
+      "filename": "S-08.wav",
+      "transcript_ref": "Ang pangit mo, napakapangit ng mukha mo.",
+      "expected_level": "WARNING",
+      "is_banter": false,
+      "has_custom_slang": true,
+      "delivery_tone": "Condescending / tense"
+    },
+    {
+      "clip_id": "S-09",
+      "filename": "S-09.wav",
+      "transcript_ref": "Bobo-bobo ka talaga, walang alam.",
+      "expected_level": "WARNING",
+      "is_banter": false,
+      "has_custom_slang": true,
+      "delivery_tone": "Mocking / hostile"
+    },
+    {
+      "clip_id": "S-10",
+      "filename": "S-10.wav",
+      "transcript_ref": "Mukha kang tukmol, huwag ka sumama sa amin.",
+      "expected_level": "WARNING",
+      "is_banter": false,
+      "has_custom_slang": true,
+      "delivery_tone": "Excluding / mocking"
+    }
+  ]
+}

@@ -2060,7 +2060,7 @@ class _PairPinModalState extends State<PairPinModal> {
   }
 }
 
-/// Bottom Sheet 2 — Pin & Network Setup (Server/Tunnel URL + Offline SoftAP 192.168.4.1 Wi-Fi Provisioning)
+/// Bottom Sheet 2 — Pin & Network Setup (Server/Tunnel URL + Bluetooth Direct Wi-Fi Provisioning)
 class PinNetworkSetupSheet extends StatefulWidget {
   final MobileServerService service;
   final VoidCallback? onOpenPairingModal;
@@ -2072,6 +2072,41 @@ class PinNetworkSetupSheet extends StatefulWidget {
     this.onOpenPairingModal,
     this.embeddedInTab = false,
   });
+
+  static ({String host, int port}) parseServerEndpoint(
+    String rawHost, {
+    required String fallbackHost,
+    required int fallbackPort,
+  }) {
+    final trimmed = rawHost.trim();
+    if (trimmed.isEmpty) {
+      return (host: fallbackHost, port: fallbackPort);
+    }
+
+    final lower = trimmed.toLowerCase();
+    final bool hasScheme = trimmed.contains('://');
+    final bool looksTls =
+        lower.startsWith('https://') ||
+        lower.startsWith('wss://') ||
+        lower.contains('trycloudflare.com');
+
+    if (hasScheme) {
+      final parsed = Uri.tryParse(trimmed);
+      if (parsed != null && parsed.host.isNotEmpty) {
+        final int port = parsed.hasPort ? parsed.port : (looksTls ? 443 : 8080);
+        return (host: trimmed, port: port);
+      }
+      return (host: fallbackHost, port: fallbackPort);
+    }
+
+    final parsedBare = Uri.tryParse('http://$trimmed');
+    if (parsedBare != null && parsedBare.host.isNotEmpty) {
+      final int port =
+          parsedBare.hasPort ? parsedBare.port : (looksTls ? 443 : 8080);
+      return (host: parsedBare.host, port: port);
+    }
+    return (host: fallbackHost, port: fallbackPort);
+  }
 
   @override
   State<PinNetworkSetupSheet> createState() => _PinNetworkSetupSheetState();
@@ -2086,6 +2121,9 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
   bool _obscurePass = true;
   bool _isSavingServer = false;
   bool _isDeployingWifi = false;
+  bool _isResettingWifi = false;
+  bool _isConnectingBle = false;
+  bool _isTogglingBleMute = false;
   bool _pinHostManuallyEdited = false;
   DiscoveredBlePin? _selectedBlePin;
   String _lastSyncedProfileId = '';
@@ -2131,13 +2169,13 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
   void _onBleChanged() {
     if (!mounted) return;
     final pins = _bleService.discoveredPins;
-    if (_selectedBlePin == null && pins.isNotEmpty) {
+    if (pins.isEmpty && !_bleService.isBusy) {
+      _selectedBlePin = null;
+    } else if (_selectedBlePin == null && pins.isNotEmpty) {
       _selectedBlePin = pins.first;
     } else if (_selectedBlePin != null && pins.isNotEmpty) {
       final refreshed = pins.where((p) => p.id == _selectedBlePin!.id);
-      if (refreshed.isNotEmpty) {
-        _selectedBlePin = refreshed.first;
-      }
+      _selectedBlePin = refreshed.isNotEmpty ? refreshed.first : pins.first;
     }
     setState(() {});
   }
@@ -2218,10 +2256,77 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
     final pins = await _bleService.scanForNearbyPins();
     if (!mounted) return;
     setState(() {
-      if (pins.isNotEmpty) {
-        _selectedBlePin = pins.first;
-      }
+      _selectedBlePin = pins.isNotEmpty ? pins.first : _bleService.connectedPin;
     });
+  }
+
+  Future<void> _connectSelectedBlePin(DiscoveredBlePin pin) async {
+    if (_isConnectingBle || _isDeployingWifi || _isResettingWifi) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() {
+      _isConnectingBle = true;
+      _selectedBlePin = pin;
+    });
+    final ok = await _bleService.connectToPin(pin);
+    if (ok) {
+      await widget.service.pairPinViaBluetooth(
+        pinId: _bleService.connectedPinId ?? pin.shortPinId,
+      );
+    }
+    if (!mounted) return;
+    setState(() => _isConnectingBle = false);
+    messenger.showSnackBar(
+      SnackBar(
+        backgroundColor: ok
+            ? MobileDesignSystem.surface1
+            : MobileDesignSystem.statusDanger,
+        content: Text(
+          ok
+              ? 'Connected to ${pin.name} over Bluetooth (Offline Control Active).'
+              : _bleService.status.message,
+          style: TextStyle(
+            color: ok ? MobileDesignSystem.primaryGreenMint : Colors.white,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _disconnectBlePin() async {
+    await _bleService.disconnectPin(userInitiated: true);
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  Future<void> _toggleBleMute() async {
+    if (widget.service.isActiveProfileTrustedContact ||
+        !_bleService.isPinConnected ||
+        _isTogglingBleMute) {
+      return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _isTogglingBleMute = true);
+    final ok = await _bleService.setPinMuted(!_bleService.isConnectedPinMuted);
+    if (!mounted) return;
+    setState(() => _isTogglingBleMute = false);
+    if (!ok) {
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: MobileDesignSystem.statusDanger,
+          content: Text(
+            _bleService.lastControlError ??
+                'Failed to toggle Pin mic over Bluetooth.',
+          ),
+        ),
+      );
+    }
+  }
+
+  bool _isLocalPlaceholderHost(String raw) {
+    final clean = raw.trim().toLowerCase();
+    return clean.isEmpty ||
+        clean.contains('127.0.0.1') ||
+        clean.contains('localhost');
   }
 
   Future<void> _deployWifiToPin() async {
@@ -2241,31 +2346,44 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
     final effectiveHost =
         rawHost.isNotEmpty ? rawHost : _activeServerHostValue();
 
-    // 1. Primary Phone-Only Flow: Direct Bluetooth provisioning to selected pin
-    if (_selectedBlePin != null) {
+    // 1. Primary Phone-Only Flow: Direct Bluetooth provisioning to selected/connected pin
+    final targetBlePin = _selectedBlePin ?? _bleService.connectedPin;
+    if (targetBlePin != null) {
+      final String bleHost =
+          _isLocalPlaceholderHost(rawHost) ? '' : rawHost;
+      final bool stayConnected =
+          !widget.service.isConnected || _bleService.isPinConnected;
       setState(() => _isDeployingWifi = true);
       try {
         final bleResult = await _bleService.provisionPin(
-          pin: _selectedBlePin!,
+          pin: targetBlePin,
           ssid: ssid,
           password: _passCtrl.text,
-          host: effectiveHost,
+          host: bleHost,
+          keepConnected: stayConnected,
         );
         if (!mounted) return;
         final ok = bleResult.stage == BleProvisionStage.connected;
-        if (ok && rawHost.isNotEmpty && rawHost != widget.service.baseHttpUrl) {
-          await widget.service.connectAndSaveServerUrl(rawHost);
+        if (ok) {
+          if (!_bleService.isPinConnected) {
+            _selectedBlePin = null;
+            _bleService.clearDiscoveredPins();
+          }
+          if (bleHost.isNotEmpty && bleHost != widget.service.baseHttpUrl) {
+            await widget.service.connectAndSaveServerUrl(bleHost);
+          }
         }
         if (!mounted) return;
+        final String successMsg = !widget.service.isConnected
+            ? 'Wi-Fi "$ssid" connected on ${targetBlePin.name} (${bleResult.connectedIp ?? "online"}). Pin remains in offline mode until desktop server comes online.'
+            : 'Wi-Fi "$ssid" connected on ${targetBlePin.name} (${bleResult.connectedIp ?? "online"})!';
         messenger.showSnackBar(
           SnackBar(
             backgroundColor: ok
                 ? MobileDesignSystem.surface1
                 : MobileDesignSystem.statusDanger,
             content: Text(
-              ok
-                  ? 'Wi-Fi "$ssid" connected on ${_selectedBlePin!.name} (${bleResult.connectedIp ?? "online"})!'
-                  : bleResult.message,
+              ok ? successMsg : bleResult.message,
               style: TextStyle(
                 color: ok ? MobileDesignSystem.primaryGreenMint : Colors.white,
               ),
@@ -2296,20 +2414,18 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
 
     setState(() => _isDeployingWifi = true);
     try {
-      final parsedUri = Uri.tryParse(effectiveHost);
-      final serverIp =
-          (parsedUri != null && parsedUri.hasScheme && parsedUri.host.isNotEmpty)
-              ? effectiveHost
-              : widget.service.host;
-      final serverPort =
-          (parsedUri != null && parsedUri.hasPort) ? parsedUri.port : widget.service.port;
+      final endpoint = PinNetworkSetupSheet.parseServerEndpoint(
+        effectiveHost,
+        fallbackHost: widget.service.host,
+        fallbackPort: widget.service.port,
+      );
       final chk = WifiCheckpoint(
         id: 'chk_${DateTime.now().millisecondsSinceEpoch}',
         name: ssid,
         ssid: ssid,
         pass: _passCtrl.text,
-        serverIp: serverIp,
-        serverPort: serverPort,
+        serverIp: endpoint.host,
+        serverPort: endpoint.port,
       );
       final ok = await widget.service.deployCheckpoint(
         chk,
@@ -2338,7 +2454,8 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
   }
 
   Future<void> _confirmResetPinWifi() async {
-    final bool hasBleTarget = _selectedBlePin != null;
+    final targetBlePin = _selectedBlePin ?? _bleService.connectedPin;
+    final bool hasBleTarget = targetBlePin != null;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dlgCtx) => AlertDialog(
@@ -2353,7 +2470,7 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
         ),
         content: Text(
           hasBleTarget
-              ? 'This clears saved Wi-Fi networks on ${_selectedBlePin!.name} over Bluetooth so you can provision a new 2.4 GHz network immediately.'
+              ? 'This clears saved Wi-Fi networks on ${targetBlePin.name} over Bluetooth so you can provision a new 2.4 GHz network immediately.'
               : 'This sends a Wi-Fi reset command via Central System OTA so the badge restarts Bluetooth Wi-Fi provisioning.',
           style: const TextStyle(color: Colors.white70, fontSize: 13),
         ),
@@ -2376,28 +2493,41 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
     if (confirmed != true || !mounted) return;
 
     final messenger = ScaffoldMessenger.of(context);
-    if (_selectedBlePin != null) {
-      final res = await _bleService.resetPinWifi(pin: _selectedBlePin!);
-      if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(
-          backgroundColor: res.isError
-              ? MobileDesignSystem.statusDanger
-              : MobileDesignSystem.surface1,
-          content: Text(
-            res.message,
-            style: TextStyle(
-              color: res.isError
-                  ? Colors.white
-                  : MobileDesignSystem.primaryGreenMint,
+    if (targetBlePin != null) {
+      setState(() => _isResettingWifi = true);
+      try {
+        final res = await _bleService.resetPinWifi(
+          pin: targetBlePin,
+          keepConnected: _bleService.isPinConnected,
+        );
+        if (!mounted) return;
+        messenger.showSnackBar(
+          SnackBar(
+            backgroundColor: res.isError
+                ? MobileDesignSystem.statusDanger
+                : MobileDesignSystem.surface1,
+            content: Text(
+              res.message,
+              style: TextStyle(
+                color: res.isError
+                    ? Colors.white
+                    : MobileDesignSystem.primaryGreenMint,
+              ),
             ),
           ),
-        ),
-      );
+        );
+      } finally {
+        if (mounted) setState(() => _isResettingWifi = false);
+      }
       return;
     }
 
-    await widget.service.forgetWifi(target: 'ALL');
+    setState(() => _isResettingWifi = true);
+    try {
+      await widget.service.forgetWifi(target: 'ALL');
+    } finally {
+      if (mounted) setState(() => _isResettingWifi = false);
+    }
     if (!mounted) return;
     messenger.showSnackBar(
       const SnackBar(
@@ -2777,6 +2907,196 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
     );
   }
 
+  Widget _buildConnectedBleControlCard(bool isTrustedReadOnly) {
+    final bleState = _bleService.connectedPinState;
+    final bool isMuted = _bleService.isConnectedPinMuted;
+    final String pinId = _bleService.connectedPinId ??
+        _bleService.connectedPin?.shortPinId ??
+        'PIN';
+    final bool isOfflineMode =
+        !widget.service.isConnected || (bleState?.offlineMode ?? true);
+    final Color cardAccent = isMuted
+        ? MobileDesignSystem.warmAmber
+        : MobileDesignSystem.primaryGreenMint;
+
+    final String wifiLine;
+    if (bleState?.wifiConnected == true) {
+      final ssidLabel =
+          bleState!.wifiSsid.isNotEmpty ? bleState.wifiSsid : 'Connected';
+      final ipLabel =
+          bleState.ipAddress.isNotEmpty ? ' (${bleState.ipAddress})' : '';
+      wifiLine = 'Wi-Fi: $ssidLabel$ipLabel';
+    } else {
+      wifiLine = 'No Wi-Fi — Running in Offline Mode';
+    }
+    final String savedClipSuffix = (bleState != null && bleState.offlineFiles > 0)
+        ? ' • ${bleState.offlineFiles} offline clip(s)'
+        : '';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: cardAccent.withValues(alpha: 0.09),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: cardAccent.withValues(alpha: 0.48)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                pinId,
+                style: MobileDesignSystem.mono(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: MobileDesignSystem.primaryGreen.withValues(alpha: 0.2),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: MobileDesignSystem.primaryGreenMint.withValues(alpha: 0.5),
+                  ),
+                ),
+                child: Text(
+                  'BLE CONNECTED',
+                  style: MobileDesignSystem.mono(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
+                    color: MobileDesignSystem.primaryGreenMint,
+                  ),
+                ),
+              ),
+              if (isOfflineMode)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: MobileDesignSystem.warmAmber.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: MobileDesignSystem.warmAmber.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: Text(
+                    'OFFLINE MODE ACTIVE',
+                    style: MobileDesignSystem.mono(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w800,
+                      color: const Color(0xFFFCD34D),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '$wifiLine$savedClipSuffix',
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.78),
+              fontSize: 11.5,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 40,
+                  child: ElevatedButton.icon(
+                    onPressed: (isTrustedReadOnly || _isTogglingBleMute)
+                        ? null
+                        : _toggleBleMute,
+                    icon: _isTogglingBleMute
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Icon(
+                            isMuted ? Icons.mic_rounded : Icons.mic_off_rounded,
+                            size: 16,
+                          ),
+                    label: Text(
+                      isMuted ? 'Unmute Pin Mic' : 'Mute Pin Mic',
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: isMuted
+                          ? MobileDesignSystem.warmAmber
+                          : MobileDesignSystem.ctaDarkTop,
+                      foregroundColor: isMuted
+                          ? const Color(0xFF0A0C10)
+                          : Colors.white,
+                      side: BorderSide(
+                        color: isMuted
+                            ? MobileDesignSystem.warmAmber
+                            : MobileDesignSystem.primaryGreen.withValues(alpha: 0.55),
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Tooltip(
+                message: 'Refresh Pin Status',
+                child: SizedBox(
+                  height: 40,
+                  width: 40,
+                  child: OutlinedButton(
+                    onPressed: () => _bleService.requestPinStatus(),
+                    style: OutlinedButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      foregroundColor: Colors.white70,
+                      side: const BorderSide(color: MobileDesignSystem.surfaceBorder),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    child: const Icon(Icons.refresh_rounded, size: 17),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              SizedBox(
+                height: 40,
+                child: OutlinedButton(
+                  onPressed: _disconnectBlePin,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white70,
+                    side: const BorderSide(color: MobileDesignSystem.surfaceBorder),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  child: const Text(
+                    'Disconnect',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSectionBContent() {
     final bool isTrustedReadOnly = widget.service.isActiveProfileTrustedContact;
     final bool plain = widget.service.isPlainLanguageMode;
@@ -2852,7 +3172,7 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'Bluetooth Direct Pairing: Keep your phone connected to cellular/Wi-Fi, scan for a nearby SecureLink-XXXX pin, enter your 2.4 GHz Wi-Fi credentials below, and deploy over Bluetooth.',
+                  'Bluetooth Direct Control & Wi-Fi: Even when the desktop server is offline, scan and connect to a nearby SecureLink-XXXX pin over Bluetooth to mute/unmute the mic or push 2.4 GHz Wi-Fi credentials while the pin keeps running in offline mode.',
                   style: TextStyle(
                     color: Colors.white.withValues(alpha: 0.78),
                     fontSize: 11.5,
@@ -2868,7 +3188,12 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
           width: double.infinity,
           height: 44,
           child: OutlinedButton.icon(
-            onPressed: (isTrustedReadOnly || isScanning || _isDeployingWifi)
+            onPressed: (isTrustedReadOnly ||
+                    isScanning ||
+                    _isDeployingWifi ||
+                    _isResettingWifi ||
+                    _isConnectingBle ||
+                    _bleService.isBusy)
                 ? null
                 : _scanForNearbyPins,
             icon: isScanning
@@ -2897,27 +3222,35 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
             ),
           ),
         ),
+        if (_bleService.isPinConnected) ...[
+          const SizedBox(height: 10),
+          _buildConnectedBleControlCard(isTrustedReadOnly),
+        ],
         if (discoveredPins.isNotEmpty) ...[
           const SizedBox(height: 10),
           ...discoveredPins.map((pin) {
             final bool selected = _selectedBlePin?.id == pin.id;
+            final bool connectedToThis =
+                _bleService.isPinConnected && _bleService.connectedPin?.id == pin.id;
             final rssiColor = _rssiColor(pin.rssi);
             return Padding(
               padding: const EdgeInsets.only(bottom: 6),
               child: InkWell(
-                onTap: isTrustedReadOnly
+                onTap: (isTrustedReadOnly || _isDeployingWifi || _isResettingWifi)
                     ? null
-                    : () => setState(() => _selectedBlePin = pin),
+                    : () => setState(
+                          () => _selectedBlePin = selected ? null : pin,
+                        ),
                 borderRadius: BorderRadius.circular(12),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   decoration: BoxDecoration(
-                    color: selected
+                    color: (selected || connectedToThis)
                         ? MobileDesignSystem.primaryGreen.withValues(alpha: 0.14)
                         : MobileDesignSystem.bgDark,
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: selected
+                      color: (selected || connectedToThis)
                           ? MobileDesignSystem.primaryGreenMint
                           : MobileDesignSystem.surfaceBorder,
                     ),
@@ -2928,7 +3261,7 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
                         selected
                             ? Icons.radio_button_checked_rounded
                             : Icons.radio_button_off_rounded,
-                        color: selected
+                        color: (selected || connectedToThis)
                             ? MobileDesignSystem.primaryGreenMint
                             : Colors.white54,
                         size: 18,
@@ -2949,27 +3282,48 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
                               ),
                             ),
                             Text(
-                              pin.id,
+                              '${pin.id} • ${pin.rssi} dBm',
                               style: MobileDesignSystem.mono(
                                 fontSize: 10,
-                                color: Colors.white54,
+                                color: rssiColor,
                               ),
                             ),
                           ],
                         ),
                       ),
-                      Icon(
-                        Icons.signal_cellular_alt_rounded,
-                        size: 15,
-                        color: rssiColor,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        '${pin.rssi} dBm',
-                        style: MobileDesignSystem.mono(
-                          fontSize: 10.5,
-                          color: rssiColor,
-                          fontWeight: FontWeight.w700,
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        height: 30,
+                        child: OutlinedButton(
+                          onPressed: (isTrustedReadOnly ||
+                                  _isDeployingWifi ||
+                                  _isResettingWifi ||
+                                  _isConnectingBle)
+                              ? null
+                              : (connectedToThis
+                                  ? _disconnectBlePin
+                                  : () => _connectSelectedBlePin(pin)),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            foregroundColor: connectedToThis
+                                ? MobileDesignSystem.primaryGreenMint
+                                : Colors.white,
+                            side: BorderSide(
+                              color: connectedToThis
+                                  ? MobileDesignSystem.primaryGreenMint
+                                  : MobileDesignSystem.surfaceBorder,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                          child: Text(
+                            connectedToThis ? 'Connected' : 'Connect',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                         ),
                       ),
                     ],
@@ -3029,7 +3383,12 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
           width: double.infinity,
           height: 48,
           child: ElevatedButton.icon(
-            onPressed: (isTrustedReadOnly || _isDeployingWifi) ? null : _deployWifiToPin,
+            onPressed: (isTrustedReadOnly ||
+                    _isDeployingWifi ||
+                    _isResettingWifi ||
+                    _bleService.isBusy)
+                ? null
+                : _deployWifiToPin,
             icon: _isDeployingWifi
                 ? const SizedBox(
                     width: 16,
@@ -3058,11 +3417,25 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
           width: double.infinity,
           height: 44,
           child: OutlinedButton.icon(
-            onPressed: isTrustedReadOnly ? null : _confirmResetPinWifi,
-            icon: const Icon(Icons.restart_alt_rounded, size: 17),
-            label: const Text(
-              'Reset Pin Wi-Fi',
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+            onPressed: (isTrustedReadOnly ||
+                    _isDeployingWifi ||
+                    _isResettingWifi ||
+                    _bleService.isBusy)
+                ? null
+                : _confirmResetPinWifi,
+            icon: _isResettingWifi
+                ? const SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(
+                      color: MobileDesignSystem.statusDanger,
+                      strokeWidth: 2,
+                    ),
+                  )
+                : const Icon(Icons.restart_alt_rounded, size: 17),
+            label: Text(
+              _isResettingWifi ? 'Resetting Pin Wi-Fi...' : 'Reset Pin Wi-Fi',
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
             ),
             style: OutlinedButton.styleFrom(
               foregroundColor: MobileDesignSystem.statusDanger,

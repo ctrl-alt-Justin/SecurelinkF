@@ -11,3 +11,5 @@ soundfile>=0.12.1
 pyserial>=3.5
 scipy>=1.10.0
 httpx>=0.24.0
+google-genai>=1.0.0
+python-dotenv>=1.0.0

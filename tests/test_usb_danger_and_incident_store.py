@@ -37,6 +37,7 @@ if SECURELINK_DIR not in sys.path:
     sys.path.insert(0, SECURELINK_DIR)
 
 import server  # noqa: E402
+from gemini_analyzer import GeminiAudioVerifier  # noqa: E402
 from incident_store import IncidentStore  # noqa: E402
 from server import (  # noqa: E402
     TranscriptionResult,
@@ -63,6 +64,10 @@ class _FakeSerialPort:
 
 
 class TestUsbDangerDeliveryAndIncidentStore(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        patcher = patch.object(server, "gemini_verifier", GeminiAudioVerifier(api_key=""))
+        patcher.start()
+        self.addCleanup(patcher.stop)
     async def test_usb_danger_delivery_and_failure_resilience(self):
         """
         1) Valid USB DANGER threat calls send_danger_trigger and writes SL:TRIGGER:DANGER.

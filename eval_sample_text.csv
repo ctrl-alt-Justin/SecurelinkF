@@ -1,0 +1,16 @@
+text,true_label
+"Anong oras ang lunch break natin ngayon?",SAFE
+"Magkano ba yung ambagan para sa printing project?",SAFE
+"Sobrang lag naman ng wifi sa classroom nakakainis.",SAFE
+"Galing mo pre sa ML kanina bawi next game hahaha",SAFE
+"Patay na patay siya dun sa bagong transferee haha",SAFE
+"Hindi kita sasaktan promise kaibigan kita.",SAFE
+"Ang pangit ng sagot mo parang walang utak.",WARNING
+"Hoy wag kang magsusumbong sa teacher kundi lagot ka.",WARNING
+"Akin na yung baon mo kung ayaw mong mapahiya.",WARNING
+"Sabi ni Mark kahapon bubugbugin daw niya si Carlo.",WARNING
+"Abangan kita sa labas pagkatapos ng klase.",WARNING
+"Hoy bobo ka talaga kahit kailan nakakahiya ka.",WARNING
+"Sasapakin kita sa gate mamaya paglabas mo.",DANGER
+"Papatayin kita mamaya humanda ka sakin.",DANGER
+"Bubugbugin kita ngayon dito mismo sa hallway.",DANGER

@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SecureLink Supplemental Clip Studio</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --panel: #111a2e;
+      --panel-alt: #16223b;
+      --border: #253554;
+      --text: #e8eefc;
+      --muted: #93a6c8;
+      --accent: #38bdf8;
+      --accent-dark: #0284c7;
+      --green: #22c55e;
+      --green-bg: rgba(34, 197, 94, 0.14);
+      --amber: #f59e0b;
+      --amber-bg: rgba(245, 158, 11, 0.14);
+      --red: #ef4444;
+      --red-bg: rgba(239, 68, 68, 0.14);
+      --teal: #14b8a6;
+      --teal-bg: rgba(20, 184, 166, 0.15);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+    }
+    .brand h1 {
+      font-size: 18px;
+      margin: 0;
+      font-weight: 600;
+    }
+    .brand small {
+      color: var(--muted);
+      font-size: 12px;
+      display: block;
+    }
+    .header-pills {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--panel-alt);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .pill.ok { color: var(--green); border-color: rgba(34,197,94,0.4); background: var(--green-bg); }
+    .pill.warn { color: var(--amber); border-color: rgba(245,158,11,0.4); background: var(--amber-bg); }
+    .pill.danger { color: var(--red); border-color: rgba(239,68,68,0.4); background: var(--red-bg); }
+    .pill.teal { color: var(--teal); border-color: rgba(20,184,166,0.4); background: var(--teal-bg); }
+
+    .layout {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 330px 1fr;
+      gap: 18px;
+      padding: 18px 24px;
+      max-width: 1360px;
+      width: 100%;
+      margin: 0 auto;
+    }
+    @media (max-width: 920px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: calc(100vh - 115px);
+      overflow-y: auto;
+    }
+    .sidebar-title {
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin: 0 0 6px;
+    }
+    .clip-item {
+      border: 1px solid var(--border);
+      background: var(--panel-alt);
+      border-radius: 10px;
+      padding: 10px 12px;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+      text-align: left;
+      color: var(--text);
+      width: 100%;
+    }
+    .clip-item:hover { border-color: var(--accent); }
+    .clip-item.active {
+      border-color: var(--accent);
+      background: rgba(56, 189, 248, 0.12);
+      box-shadow: 0 0 0 1px var(--accent) inset;
+    }
+    .clip-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .clip-sub {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .tag {
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-weight: 600;
+    }
+    .tag.normal { color: var(--teal); background: var(--teal-bg); }
+    .tag.warning { color: var(--amber); background: var(--amber-bg); }
+    .tag.saved { color: var(--green); background: var(--green-bg); }
+    .tag.pending { color: var(--muted); background: rgba(147,166,200,0.12); }
+
+    .main {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .prompt-box {
+      background: linear-gradient(135deg, #16223b 0%, #131d33 100%);
+      border: 1px solid #2c4166;
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .prompt-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .prompt-text {
+      font-size: 26px;
+      line-height: 1.35;
+      font-weight: 600;
+      color: #ffffff;
+      margin: 6px 0 14px;
+    }
+    .tone-callout {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: #bae6fd;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+    .tab-btn {
+      background: var(--panel-alt);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: var(--accent-dark);
+      color: #fff;
+      border-color: var(--accent);
+    }
+
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    select, button {
+      font-family: inherit;
+      font-size: 14px;
+    }
+    select {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 12px;
+      min-width: 240px;
+    }
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--panel-alt);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 9px 16px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.05s, opacity 0.15s;
+    }
+    .btn:hover:not(:disabled) { opacity: 0.92; border-color: var(--accent); }
+    .btn:active:not(:disabled) { transform: scale(0.99); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn.primary { background: var(--accent-dark); border-color: var(--accent); color: #fff; }
+    .btn.record { background: #dc2626; border-color: #f87171; color: #fff; font-size: 15px; padding: 12px 22px; }
+    .btn.arm { background: #0d9488; border-color: #2dd4bf; color: #fff; font-size: 15px; padding: 12px 22px; }
+    .btn.danger { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.45); color: #fca5a5; }
+
+    .meter-wrap {
+      margin-top: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      height: 16px;
+      overflow: hidden;
+      width: 100%;
+    }
+    .meter-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #22c55e, #f59e0b, #ef4444);
+      transition: width 0.06s linear;
+    }
+    .hint {
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: 10px;
+      line-height: 1.45;
+    }
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 10px;
+      margin: 12px 0;
+    }
+    .metric-tile {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .metric-tile small { color: var(--muted); font-size: 11px; display: block; margin-bottom: 4px; }
+    .metric-tile strong { font-size: 16px; }
+    audio {
+      width: 100%;
+      margin-top: 8px;
+    }
+    .log-box {
+      background: #070c16;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 12px;
+      color: #a5b4fc;
+      max-height: 165px;
+      overflow-y: auto;
+      line-height: 1.45;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-dot"></div>
+      <div>
+        <h1>SecureLink Supplemental Clip Studio</h1>
+        <small>Save 16 kHz mono PCM16 WAVs (S-01..S-10) to <code>eval/supplemental_stage2_clips/</code></small>
+      </div>
+    </div>
+    <div class="header-pills">
+      <span id="progressPill" class="pill warn">0 / 10 Saved</span>
+      <span id="usbPill" class="pill danger">USB: OFFLINE</span>
+      <span id="vadPill" class="pill">VAD: --</span>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="card sidebar">
+      <h2 class="sidebar-title">Supplemental Clips (S-01 to S-10)</h2>
+      <div id="clipList"></div>
+    </aside>
+
+    <main class="main">
+      <section class="prompt-box">
+        <div class="prompt-meta">
+          <div class="row">
+            <span id="selId" class="pill">S-01</span>
+            <span id="selLevel" class="tag normal">NORMAL</span>
+            <span id="selFlag" class="tag pending">is_banter=true</span>
+          </div>
+          <span id="selSavedTag" class="tag pending">Not Recorded</span>
+        </div>
+        <div id="selPrompt" class="prompt-text">"Papatayin kita sa ML mamaya, haha!"</div>
+        <div class="tone-callout">Delivery Tone: <span id="selTone">Laughing / playful</span></div>
+      </section>
+
+      <section class="card">
+        <div class="tabs">
+          <button id="tabUsb" class="tab-btn active" onclick="switchSource('usb')">1. USB Badge (XIAO ESP32-S3)</button>
+          <button id="tabMic" class="tab-btn" onclick="switchSource('mic')">2. PC Microphone (16 kHz Resample)</button>
+        </div>
+
+        <div id="usbPane">
+          <div class="row" style="margin-bottom: 12px;">
+            <select id="portSelect"></select>
+            <button class="btn" onclick="refreshPorts()">Refresh COM Ports</button>
+            <button id="connectBtn" class="btn primary" onclick="toggleUsbConnect()">Connect</button>
+          </div>
+          <div class="row">
+            <button id="armBtn" class="btn arm" onclick="toggleUsbArm()">Arm USB Capture for S-01</button>
+            <span id="usbDetail" class="hint" style="margin-top:0;">Waiting for USB connection...</span>
+          </div>
+          <div id="noPortHint" class="hint hidden">
+            <strong>No COM ports detected:</strong> Verify you are using a <em>data-capable</em> USB-C cable (not charge-only), close any running <code>server.py</code>/dashboard holding the port, or switch to the <strong>PC Microphone</strong> tab above.
+          </div>
+        </div>
+
+        <div id="micPane" class="hidden">
+          <div class="row">
+            <button id="micRecBtn" class="btn record" onclick="toggleMicRecord()">Start PC Mic Recording</button>
+            <span id="micTimer" class="pill">0.0 s</span>
+            <span id="micState" class="hint" style="margin-top:0;">Uses your browser microphone and converts cleanly to 16 kHz mono PCM16 WAV.</span>
+          </div>
+          <div class="meter-wrap">
+            <div id="micMeter" class="meter-fill"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="prompt-meta" style="margin-bottom: 6px;">
+          <strong>Playback &amp; Audio Health Verification</strong>
+          <div class="row">
+            <button id="deleteBtn" class="btn danger" onclick="deleteSelectedClip()" disabled>Delete / Retake</button>
+            <button class="btn primary" onclick="selectNextClip()">Next Clip &rarr;</button>
+          </div>
+        </div>
+
+        <div class="metrics-grid">
+          <div class="metric-tile"><small>Duration</small><strong id="mDur">--</strong></div>
+          <div class="metric-tile"><small>Raw RMS</small><strong id="mRms">--</strong></div>
+          <div class="metric-tile"><small>Raw Peak (&ge; 0.004)</small><strong id="mPeak">--</strong></div>
+          <div class="metric-tile"><small>Format</small><strong id="mFmt">--</strong></div>
+        </div>
+
+        <audio id="audioPlayer" controls class="hidden"></audio>
+        <div id="noAudioMsg" class="hint">No WAV saved yet for this clip. Arm USB capture or record via PC Microphone above.</div>
+      </section>
+
+      <section class="card">
+        <strong style="font-size:13px; color:var(--muted);">Live Studio &amp; Device Monitor</strong>
+        <div id="logBox" class="log-box" style="margin-top:8px;"></div>
+      </section>
+    </main>
+  </div>
+
+<script>
+let clips = [];
+let selectedClipId = "S-01";
+let currentSource = "usb";
+let usbStatus = { connection_state: "OFFLINE", is_online: false, armed_clip_id: null };
+let lastCaptureKey = "";
+
+// Mic recording state
+let micStream = null;
+let audioCtx = null;
+let micProcessor = null;
+let micChunks = [];
+let micSampleRate = 48000;
+let isRecordingMic = false;
+let micStartTs = 0;
+let micTimerHandle = null;
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, opts);
+  if (!res.ok) {
+    let detail = res.statusText;
+    try { const j = await res.json(); detail = j.detail || detail; } catch (_) {}
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+function switchSource(src) {
+  currentSource = src;
+  document.getElementById("tabUsb").classList.toggle("active", src === "usb");
+  document.getElementById("tabMic").classList.toggle("active", src === "mic");
+  document.getElementById("usbPane").classList.toggle("hidden", src !== "usb");
+  document.getElementById("micPane").classList.toggle("hidden", src !== "mic");
+}
+
+function selectedClip() {
+  return clips.find(c => c.clip_id === selectedClipId) || clips[0];
+}
+
+function renderClipList() {
+  const container = document.getElementById("clipList");
+  container.innerHTML = "";
+  let savedCount = 0;
+  for (const c of clips) {
+    if (c.exists) savedCount++;
+    const btn = document.createElement("button");
+    btn.className = "clip-item" + (c.clip_id === selectedClipId ? " active" : "");
+    btn.onclick = () => { selectedClipId = c.clip_id; renderClipList(); renderSelectedClip(); };
+
+    const lvlCls = c.expected_level === "NORMAL" ? "normal" : "warning";
+    const statusCls = c.exists ? "saved" : "pending";
+    const statusTxt = c.exists ? `Saved (${c.duration_s ?? "?"}s)` : "Pending";
+    const kindTxt = c.is_banter ? "Banter" : "Custom Slang";
+    btn.innerHTML = `
+      <div class="clip-top">
+        <span>${c.clip_id} &middot; ${c.expected_level} (${kindTxt})</span>
+        <span class="tag ${statusCls}">${statusTxt}</span>
+      </div>
+      <div class="clip-sub">${escapeHtml(c.transcript_ref)}</div>
+    `;
+    container.appendChild(btn);
+  }
+  const prog = document.getElementById("progressPill");
+  prog.textContent = `${savedCount} / ${clips.length} Saved`;
+  prog.className = "pill " + (savedCount === clips.length && clips.length > 0 ? "ok" : "warn");
+}
+
+function renderSelectedClip() {
+  const c = selectedClip();
+  if (!c) return;
+  document.getElementById("selId").textContent = `${c.clip_id} (${c.filename})`;
+  const lvlEl = document.getElementById("selLevel");
+  lvlEl.textContent = c.expected_level;
+  lvlEl.className = "tag " + (c.expected_level === "NORMAL" ? "normal" : "warning");
+
+  const flagEl = document.getElementById("selFlag");
+  flagEl.textContent = c.is_banter ? "is_banter = true" : "has_custom_slang = true";
+  flagEl.className = "tag " + (c.is_banter ? "normal" : "warning");
+
+  const savedEl = document.getElementById("selSavedTag");
+  savedEl.textContent = c.exists ? "Saved WAV Ready" : "Not Recorded";
+  savedEl.className = "tag " + (c.exists ? "saved" : "pending");
+
+  document.getElementById("selPrompt").textContent = `"${c.transcript_ref}"`;
+  document.getElementById("selTone").textContent = c.delivery_tone || "Natural";
+
+  const isArmedHere = usbStatus.armed_clip_id === c.clip_id;
+  document.getElementById("armBtn").textContent = isArmedHere
+    ? `Cancel Arm (${c.clip_id})`
+    : `Arm USB Capture for ${c.clip_id}`;
+
+  document.getElementById("deleteBtn").disabled = !c.exists;
+  document.getElementById("mDur").textContent = c.exists ? `${c.duration_s} s` : "--";
+  document.getElementById("mRms").textContent = c.exists ? `${c.raw_rms}` : "--";
+  const peakEl = document.getElementById("mPeak");
+  if (c.exists) {
+    peakEl.textContent = `${c.raw_peak}`;
+    peakEl.style.color = c.raw_peak >= 0.004 ? "var(--green)" : "var(--amber)";
+  } else {
+    peakEl.textContent = "--";
+    peakEl.style.color = "var(--text)";
+  }
+  document.getElementById("mFmt").textContent = c.exists
+    ? `${Math.round((c.sample_rate || 16000)/1000)} kHz ${c.channels === 1 ? "Mono" : c.channels + "ch"}`
+    : "--";
+
+  const player = document.getElementById("audioPlayer");
+  const noAudio = document.getElementById("noAudioMsg");
+  if (c.exists && c.audio_url) {
+    if (player.dataset.loadedUrl !== c.audio_url) {
+      player.src = c.audio_url;
+      player.dataset.loadedUrl = c.audio_url;
+    }
+    player.classList.remove("hidden");
+    noAudio.classList.add("hidden");
+  } else {
+    player.pause();
+    player.removeAttribute("src");
+    player.dataset.loadedUrl = "";
+    player.classList.add("hidden");
+    noAudio.classList.remove("hidden");
+  }
+}
+
+function selectNextClip() {
+  if (!clips.length) return;
+  const idx = clips.findIndex(c => c.clip_id === selectedClipId);
+  const next = clips[(idx + 1) % clips.length];
+  selectedClipId = next.clip_id;
+  renderClipList();
+  renderSelectedClip();
+}
+
+async function refreshClips() {
+  const data = await api("/api/clips");
+  clips = data.clips || [];
+  renderClipList();
+  renderSelectedClip();
+}
+
+async function refreshPorts() {
+  const data = await api("/api/usb/ports");
+  const sel = document.getElementById("portSelect");
+  const prev = sel.value;
+  sel.innerHTML = "";
+  const autoOpt = document.createElement("option");
+  autoOpt.value = "";
+  autoOpt.textContent = "Auto-Scan (XIAO ESP32-S3 303A:1001)";
+  sel.appendChild(autoOpt);
+
+  for (const p of (data.ports || [])) {
+    const opt = document.createElement("option");
+    opt.value = p.port;
+    opt.textContent = `${p.port} — ${p.description || "Serial"}${p.is_esp32 ? " [ESP32-S3]" : ""}`;
+    sel.appendChild(opt);
+  }
+  if (prev) sel.value = prev;
+  document.getElementById("noPortHint").classList.toggle("hidden", (data.ports || []).length > 0);
+}
+
+async function toggleUsbConnect() {
+  if (usbStatus.worker_running || usbStatus.is_online) {
+    await api("/api/usb/disconnect", { method: "POST" });
+  } else {
+    const port = document.getElementById("portSelect").value;
+    try {
+      await api("/api/usb/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ port: port || null }),
+      });
+    } catch (err) {
+      alert("USB Connect failed: " + err.message);
+    }
+  }
+  await refreshStatus();
+}
+
+async function toggleUsbArm() {
+  if (usbStatus.armed_clip_id) {
+    await api("/api/usb/disarm", { method: "POST" });
+  } else {
+    await api("/api/usb/arm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clip_id: selectedClipId }),
+    });
+  }
+  await refreshStatus();
+}
+
+async function deleteSelectedClip() {
+  if (!confirm(`Delete saved WAV for ${selectedClipId}?`)) return;
+  await api(`/api/clips/${encodeURIComponent(selectedClipId)}`, { method: "DELETE" });
+  await refreshClips();
+  await refreshStatus();
+}
+
+async function refreshStatus() {
+  const st = await api("/api/status");
+  usbStatus = st;
+
+  const usbPill = document.getElementById("usbPill");
+  const vadPill = document.getElementById("vadPill");
+  const connBtn = document.getElementById("connectBtn");
+
+  if (st.armed_clip_id) {
+    usbPill.textContent = `USB: ARMED (${st.armed_clip_id})`;
+    usbPill.className = "pill teal";
+  } else if (st.is_online) {
+    usbPill.textContent = `USB: ${st.device_id || "ONLINE"} (${st.port || ""})`;
+    usbPill.className = "pill ok";
+  } else if (st.worker_running) {
+    usbPill.textContent = `USB: ${st.connection_state}`;
+    usbPill.className = "pill warn";
+  } else {
+    usbPill.textContent = "USB: OFFLINE";
+    usbPill.className = "pill danger";
+  }
+
+  vadPill.textContent = `VAD: ${st.vad_state || "--"}${st.speech_detected ? " (SPEECH)" : ""}`;
+  vadPill.className = "pill " + (st.speech_detected ? "teal" : (st.vad_armed ? "ok" : ""));
+
+  connBtn.textContent = (st.worker_running || st.is_online) ? "Disconnect" : "Connect";
+  document.getElementById("usbDetail").textContent = st.last_error
+    ? `Error: ${st.last_error}`
+    : (st.is_online
+        ? `Authenticated fw=${st.fw_version || "?"} battery=${st.battery_pct ?? "--"}%`
+        : `State: ${st.connection_state}`);
+
+  const isArmedHere = st.armed_clip_id === selectedClipId;
+  document.getElementById("armBtn").textContent = st.armed_clip_id
+    ? (isArmedHere ? `Cancel Arm (${selectedClipId})` : `Cancel Arm (${st.armed_clip_id})`)
+    : `Arm USB Capture for ${selectedClipId}`;
+
+  const logBox = document.getElementById("logBox");
+  logBox.innerHTML = (st.logs || []).slice().reverse().map(l => `<div>${escapeHtml(l)}</div>`).join("");
+
+  if (st.last_capture) {
+    const key = `${st.last_capture.clip_id}|${st.last_capture.saved_at}`;
+    if (key !== lastCaptureKey) {
+      lastCaptureKey = key;
+      await refreshClips();
+    }
+  }
+}
+
+// --- PC Microphone Recording -> WAV -> Server 16 kHz Resampler ---
+async function toggleMicRecord() {
+  if (!isRecordingMic) {
+    await startMicRecord();
+  } else {
+    await stopAndUploadMic();
+  }
+}
+
+async function startMicRecord() {
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    micSampleRate = audioCtx.sampleRate || 48000;
+    const source = audioCtx.createMediaStreamSource(micStream);
+    micProcessor = audioCtx.createScriptProcessor(4096, 1, 1);
+    micChunks = [];
+
+    micProcessor.onaudioprocess = (e) => {
+      if (!isRecordingMic) return;
+      const input = e.inputBuffer.getChannelData(0);
+      micChunks.push(new Float32Array(input));
+      let sum = 0;
+      for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+      const rms = Math.sqrt(sum / input.length);
+      const pct = Math.min(100, Math.round(rms * 350));
+      document.getElementById("micMeter").style.width = pct + "%";
+    };
+
+    source.connect(micProcessor);
+    micProcessor.connect(audioCtx.destination);
+    isRecordingMic = true;
+    micStartTs = performance.now();
+    document.getElementById("micRecBtn").textContent = `Stop & Save (${selectedClipId})`;
+    document.getElementById("micState").textContent = "Recording... Speak clearly using the delivery tone above.";
+    micTimerHandle = setInterval(() => {
+      const elapsed = (performance.now() - micStartTs) / 1000;
+      document.getElementById("micTimer").textContent = `${elapsed.toFixed(1)} s`;
+    }, 100);
+  } catch (err) {
+    alert("Could not access PC microphone: " + err.message);
+  }
+}
+
+async function stopAndUploadMic() {
+  isRecordingMic = false;
+  clearInterval(micTimerHandle);
+  document.getElementById("micMeter").style.width = "0%";
+  document.getElementById("micRecBtn").textContent = "Start PC Mic Recording";
+
+  if (micProcessor) { micProcessor.disconnect(); micProcessor = null; }
+  if (audioCtx) { await audioCtx.close(); audioCtx = null; }
+  if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+
+  const wavBlob = encodeFloatChunksToWav(micChunks, micSampleRate);
+  micChunks = [];
+  document.getElementById("micState").textContent = "Uploading & converting to 16 kHz mono WAV...";
+  try {
+    await api(`/api/clips/${encodeURIComponent(selectedClipId)}/upload-wav`, {
+      method: "POST",
+      headers: { "Content-Type": "audio/wav" },
+      body: wavBlob,
+    });
+    document.getElementById("micState").textContent = `Saved ${selectedClipId}.wav! Listen below or click Next Clip.`;
+    await refreshClips();
+    await refreshStatus();
+  } catch (err) {
+    document.getElementById("micState").textContent = "Upload failed: " + err.message;
+  }
+}
+
+function encodeFloatChunksToWav(chunks, sampleRate) {
+  let totalLen = 0;
+  for (const c of chunks) totalLen += c.length;
+  const buffer = new ArrayBuffer(44 + totalLen * 2);
+  const view = new DataView(buffer);
+
+  function writeStr(off, s) {
+    for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+  }
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + totalLen * 2, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, totalLen * 2, true);
+
+  let offset = 44;
+  for (const c of chunks) {
+    for (let i = 0; i < c.length; i++) {
+      const s = Math.max(-1, Math.min(1, c[i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+      offset += 2;
+    }
+  }
+  return new Blob([buffer], { type: "audio/wav" });
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, m => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+  }[m]));
+}
+
+async function init() {
+  await refreshPorts();
+  await refreshClips();
+  await refreshStatus();
+  setInterval(refreshStatus, 1000);
+}
+init();
+</script>
+</body>
+</html>

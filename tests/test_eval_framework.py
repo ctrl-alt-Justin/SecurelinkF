@@ -462,6 +462,7 @@ class TestEvalSchemaAndRunner(unittest.TestCase):
                 wf.writeframes(pcm)
 
             import server as real_server  # imported via sys.path injected by eval.runner
+            from gemini_analyzer import GeminiAudioVerifier
 
             sc = EvalScenario(
                 id="E2E-UNCERTAIN-1",
@@ -483,6 +484,7 @@ class TestEvalSchemaAndRunner(unittest.TestCase):
                 audio_quality={"raw_peak": 0.35},
             )
             with (
+                patch.object(real_server, "gemini_verifier", GeminiAudioVerifier(api_key="")),
                 patch.object(real_server, "process_audio_buffer", return_value=(uncertain_res, pcm)),
                 patch.object(real_server, "UNCERTAIN_REVIEW_AUDIO_DIR", tmpdir),
             ):

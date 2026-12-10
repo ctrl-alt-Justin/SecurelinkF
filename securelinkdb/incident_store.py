@@ -17,6 +17,13 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 VALID_REVIEW_STATUSES = ("PENDING_REVIEW", "CONFIRMED", "DISMISSED")
+TRAINER_LABEL_CATEGORIES = {
+    0: "Ordinary Conversation",
+    1: "Verbal Bullying/Slur",
+    2: "Extortion / Demand",
+    3: "Direct Threat",
+}
+DEFAULT_TRAINER_FLAGGED_CATEGORY = "School-Flagged Custom Slang"
 
 
 def _utc_iso_now() -> str:
@@ -98,7 +105,10 @@ class IncidentStore:
         cur.executescript("""
             CREATE TABLE IF NOT EXISTS vocabulary_feedback (
                 term TEXT PRIMARY KEY,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                label INTEGER,
+                category TEXT,
+                notes TEXT
             );
             CREATE TABLE IF NOT EXISTS context_feedback (
                 text_key TEXT PRIMARY KEY,
@@ -112,11 +122,38 @@ class IncidentStore:
                 investigation_ref TEXT NOT NULL
             );
         """)
+        vocab_cols = {r[1] for r in cur.execute("PRAGMA table_info(vocabulary_feedback)").fetchall()}
+        if "label" not in vocab_cols:
+            cur.execute("ALTER TABLE vocabulary_feedback ADD COLUMN label INTEGER")
+        if "category" not in vocab_cols:
+            cur.execute("ALTER TABLE vocabulary_feedback ADD COLUMN category TEXT")
+        if "notes" not in vocab_cols:
+            cur.execute("ALTER TABLE vocabulary_feedback ADD COLUMN notes TEXT")
         self._conn.commit()
 
-    def save_training_feedback(self, term: str, text: str, label: Optional[int]) -> None:
+    def _resolve_trainer_category(
+        self,
+        label: Optional[int],
+        category: Optional[str] = None,
+    ) -> str:
+        if isinstance(category, str) and category.strip():
+            return category.strip()[:80]
+        if label is not None and label in TRAINER_LABEL_CATEGORIES:
+            return TRAINER_LABEL_CATEGORIES[label]
+        return DEFAULT_TRAINER_FLAGGED_CATEGORY
+
+    def save_training_feedback(
+        self,
+        term: str,
+        text: str,
+        label: Optional[int],
+        category: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> None:
+        resolved_category = self._resolve_trainer_category(label, category)
+        cleaned_notes = notes.strip()[:240] if isinstance(notes, str) and notes.strip() else None
         with self._lock, self._conn:
-            if label is not None:
+            if label is not None and isinstance(text, str) and text.strip():
                 text_key = text.casefold()
                 existing = self._conn.execute(
                     "SELECT label FROM context_feedback WHERE text_key = ?", (text_key,)
@@ -128,16 +165,94 @@ class IncidentStore:
                     (text_key, text, label),
                 )
             self._conn.execute(
-                "INSERT OR IGNORE INTO vocabulary_feedback VALUES (?, ?)",
-                (term, _utc_iso_now()),
+                """
+                INSERT INTO vocabulary_feedback (term, created_at, label, category, notes)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(term) DO UPDATE SET
+                    created_at = excluded.created_at,
+                    label = COALESCE(excluded.label, vocabulary_feedback.label),
+                    category = COALESCE(excluded.category, vocabulary_feedback.category),
+                    notes = COALESCE(excluded.notes, vocabulary_feedback.notes)
+                """,
+                (term, _utc_iso_now(), label, resolved_category, cleaned_notes),
             )
 
-    def transcription_hotwords(self) -> List[str]:
+    def transcription_hotwords(self, limit: int = 25) -> List[str]:
+        safe_limit = max(1, min(int(limit), 100))
         with self._lock:
             rows = self._conn.execute(
-                "SELECT term FROM vocabulary_feedback ORDER BY created_at DESC, term LIMIT 12"
+                "SELECT term FROM vocabulary_feedback ORDER BY created_at DESC, term LIMIT ?",
+                (safe_limit,),
             ).fetchall()
         return [row["term"] for row in rows]
+
+    def list_training_vocabulary(self, limit: int = 100) -> List[Dict[str, Any]]:
+        safe_limit = max(1, min(int(limit), 500))
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT term, created_at, label, category, notes
+                FROM vocabulary_feedback
+                ORDER BY created_at DESC, term
+                LIMIT ?
+                """,
+                (safe_limit,),
+            ).fetchall()
+        items: List[Dict[str, Any]] = []
+        for row in rows:
+            label_val = row["label"]
+            category_val = row["category"] or self._resolve_trainer_category(label_val, None)
+            items.append({
+                "term": row["term"],
+                "created_at": row["created_at"],
+                "label": label_val,
+                "category": category_val,
+                "notes": row["notes"],
+                "flagged": (label_val != 0),
+            })
+        return items
+
+    def update_training_vocabulary(
+        self,
+        term: str,
+        *,
+        label: Optional[int] = None,
+        category: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> bool:
+        with self._lock, self._conn:
+            existing = self._conn.execute(
+                "SELECT term, label, category, notes FROM vocabulary_feedback WHERE term = ?",
+                (term,),
+            ).fetchone()
+            if existing is None:
+                return False
+            new_label = existing["label"] if label is None else label
+            new_category = self._resolve_trainer_category(new_label, category if category is not None else existing["category"])
+            if category is None and label is not None:
+                new_category = self._resolve_trainer_category(new_label, None)
+            new_notes = (
+                (notes.strip()[:240] or None)
+                if isinstance(notes, str)
+                else existing["notes"]
+            )
+            self._conn.execute(
+                """
+                UPDATE vocabulary_feedback
+                SET created_at = ?, label = ?, category = ?, notes = ?
+                WHERE term = ?
+                """,
+                (_utc_iso_now(), new_label, new_category, new_notes, term),
+            )
+        return True
+
+    def delete_training_vocabulary(self, term: str) -> bool:
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "DELETE FROM vocabulary_feedback WHERE term = ?",
+                (term,),
+            )
+            return cur.rowcount > 0
 
     def log_evidence_access(self, incident_id: str, action: str, investigation_ref: str) -> None:
         with self._lock, self._conn:

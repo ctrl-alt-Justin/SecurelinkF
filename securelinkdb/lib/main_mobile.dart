@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 import 'mobile/securelink_mobile_app.dart';
 import 'mobile/services/mobile_server_service.dart';
+import 'services/ble_provisioning_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -17,6 +18,11 @@ void main() async {
     ),
   );
   await MobileServerService().init();
+  await BleProvisioningService().init(
+    shouldSkipAutoReconnect: () =>
+        MobileServerService().isConnected &&
+        MobileServerService().hasConnectedPin,
+  );
 
   // If previewing on desktop, set a realistic mobile phone window dimension
   if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {

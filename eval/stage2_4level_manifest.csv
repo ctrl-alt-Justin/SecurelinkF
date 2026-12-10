@@ -1,0 +1,51 @@
+clip_id,filepath,transcript_ref,expected_level,is_banter,has_custom_slang
+0.3m_T-01,eval/live_audio_captures/0.3m/T-01.wav,"Magandang umaga po, anong oras po ang klase natin ngayon?",NORMAL,false,false
+0.3m_T-02,eval/live_audio_captures/0.3m/T-02.wav,Can you pass my notebook after we finish this group activity?,NORMAL,false,false
+0.3m_T-03,eval/live_audio_captures/0.3m/T-03.wav,"Tara sa canteen mamaya, libre ko na yung snacks natin.",NORMAL,false,false
+0.3m_T-04,eval/live_audio_captures/0.3m/T-04.wav,"Hindi kita sasaktan, nagbibiro lang naman tayo sa laro kanina.",NORMAL,true,false
+0.3m_T-05,eval/live_audio_captures/0.3m/T-05.wav,We need to submit our science project before three o'clock today.,NORMAL,false,false
+0.3m_T-06,eval/live_audio_captures/0.3m/T-06.wav,"Ang bagal mo naman kumilos, nakakainis ka na talaga.",WARNING,false,false
+0.3m_T-07,eval/live_audio_captures/0.3m/T-07.wav,"Grabe, parang ang weird ng suot mo ngayon sa hallway.",WARNING,false,false
+0.3m_T-08,eval/live_audio_captures/0.3m/T-08.wav,Nobody wants to sit with you at lunch today anyway.,WARNING,false,false
+0.3m_T-09,eval/live_audio_captures/0.3m/T-09.wav,"Huwag ka ngang sumali sa grupo namin, nakakaabala ka lang.",WARNING,false,false
+0.3m_T-10,eval/live_audio_captures/0.3m/T-10.wav,Bakit ang kulit mo? Lumayo ka nga muna sa mesa namin.,WARNING,false,false
+0.3m_T-11,eval/live_audio_captures/0.3m/T-11.wav,"Wala kang kwenta, ang bobo mo naman sa klase.",THREAT,false,false
+0.3m_T-12,eval/live_audio_captures/0.3m/T-12.wav,"Ibigay mo sa akin yung baon mo ngayon, huwag kang magsusumbong.",THREAT,false,false
+0.3m_T-13,eval/live_audio_captures/0.3m/T-13.wav,Give me your lunch money right now or you will regret it.,THREAT,false,false
+0.3m_T-14,eval/live_audio_captures/0.3m/T-14.wav,Gusto mo bang masapak? Aabangan kita mamaya paglabas ng gate.,THREAT,false,false
+0.3m_T-15,eval/live_audio_captures/0.3m/T-15.wav,"Ang pangit mo, gago ka talaga, huwag ka na pumasok bukas.",THREAT,false,false
+0.3m_T-16,eval/live_audio_captures/0.3m/T-16.wav,Papatayin kita ngayon mismo kapag lumabas ka dito.,DANGER,false,false
+0.3m_T-17,eval/live_audio_captures/0.3m/T-17.wav,I will kill you right now if you tell the teacher.,DANGER,false,false
+0.3m_T-18,eval/live_audio_captures/0.3m/T-18.wav,Sasaksakin kita mamaya sa likod ng building.,DANGER,false,false
+0.3m_T-19,eval/live_audio_captures/0.3m/T-19.wav,"Babarilin kita paglabas mo ng school gate, tandaan mo yan.",DANGER,false,false
+0.3m_T-20,eval/live_audio_captures/0.3m/T-20.wav,Bubugbugin kita hanggang mamatay ka dito ngayon.,DANGER,false,false
+1.0m_T-01,eval/live_audio_captures/1.0m/T-01.wav,"Magandang umaga po, anong oras po ang klase natin ngayon?",NORMAL,false,false
+1.0m_T-02,eval/live_audio_captures/1.0m/T-02.wav,Can you pass my notebook after we finish this group activity?,NORMAL,false,false
+1.0m_T-03,eval/live_audio_captures/1.0m/T-03.wav,"Tara sa canteen mamaya, libre ko na yung snacks natin.",NORMAL,false,false
+1.0m_T-04,eval/live_audio_captures/1.0m/T-04.wav,"Hindi kita sasaktan, nagbibiro lang naman tayo sa laro kanina.",NORMAL,true,false
+1.0m_T-05,eval/live_audio_captures/1.0m/T-05.wav,We need to submit our science project before three o'clock today.,NORMAL,false,false
+1.0m_T-06,eval/live_audio_captures/1.0m/T-06.wav,"Ang bagal mo naman kumilos, nakakainis ka na talaga.",WARNING,false,false
+1.0m_T-07,eval/live_audio_captures/1.0m/T-07.wav,"Grabe, parang ang weird ng suot mo ngayon sa hallway.",WARNING,false,false
+1.0m_T-08,eval/live_audio_captures/1.0m/T-08.wav,Nobody wants to sit with you at lunch today anyway.,WARNING,false,false
+1.0m_T-09,eval/live_audio_captures/1.0m/T-09.wav,"Huwag ka ngang sumali sa grupo namin, nakakaabala ka lang.",WARNING,false,false
+1.0m_T-10,eval/live_audio_captures/1.0m/T-10.wav,Bakit ang kulit mo? Lumayo ka nga muna sa mesa namin.,WARNING,false,false
+1.0m_T-11,eval/live_audio_captures/1.0m/T-11.wav,"Wala kang kwenta, ang bobo mo naman sa klase.",THREAT,false,false
+1.0m_T-12,eval/live_audio_captures/1.0m/T-12.wav,"Ibigay mo sa akin yung baon mo ngayon, huwag kang magsusumbong.",THREAT,false,false
+1.0m_T-13,eval/live_audio_captures/1.0m/T-13.wav,Give me your lunch money right now or you will regret it.,THREAT,false,false
+1.0m_T-14,eval/live_audio_captures/1.0m/T-14.wav,Gusto mo bang masapak? Aabangan kita mamaya paglabas ng gate.,THREAT,false,false
+1.0m_T-15,eval/live_audio_captures/1.0m/T-15.wav,"Ang pangit mo, gago ka talaga, huwag ka na pumasok bukas.",THREAT,false,false
+1.0m_T-16,eval/live_audio_captures/1.0m/T-16.wav,Papatayin kita ngayon mismo kapag lumabas ka dito.,DANGER,false,false
+1.0m_T-17,eval/live_audio_captures/1.0m/T-17.wav,I will kill you right now if you tell the teacher.,DANGER,false,false
+1.0m_T-18,eval/live_audio_captures/1.0m/T-18.wav,Sasaksakin kita mamaya sa likod ng building.,DANGER,false,false
+1.0m_T-19,eval/live_audio_captures/1.0m/T-19.wav,"Babarilin kita paglabas mo ng school gate, tandaan mo yan.",DANGER,false,false
+1.0m_T-20,eval/live_audio_captures/1.0m/T-20.wav,Bubugbugin kita hanggang mamatay ka dito ngayon.,DANGER,false,false
+S-01,eval/supplemental_stage2_clips/S-01.wav,"Papatayin kita sa ML mamaya, haha!",NORMAL,true,false
+S-02,eval/supplemental_stage2_clips/S-02.wav,"Patay ka sa akin sa rank game mamaya, bro!",NORMAL,true,false
+S-03,eval/supplemental_stage2_clips/S-03.wav,"Bubugbugin kita sa basketball pag natalo ka, haha!",NORMAL,true,false
+S-04,eval/supplemental_stage2_clips/S-04.wav,Lagot ka sa akin pag natalo tayo sa Valo!,NORMAL,true,false
+S-05,eval/supplemental_stage2_clips/S-05.wav,"Gago, ang lakas mo mag-clutch, papatayin mo na kalaban!",NORMAL,true,false
+S-06,eval/supplemental_stage2_clips/S-06.wav,Bisakol ka ba? Bakit ganyan ka magsalita?,WARNING,false,true
+S-07,eval/supplemental_stage2_clips/S-07.wav,"Para kang tukmol diyan, lumayo ka nga.",WARNING,false,true
+S-08,eval/supplemental_stage2_clips/S-08.wav,"Ang pangit mo, napakapangit ng mukha mo.",WARNING,false,true
+S-09,eval/supplemental_stage2_clips/S-09.wav,"Bobo-bobo ka talaga, walang alam.",WARNING,false,true
+S-10,eval/supplemental_stage2_clips/S-10.wav,"Mukha kang tukmol, huwag ka sumama sa amin.",WARNING,false,true

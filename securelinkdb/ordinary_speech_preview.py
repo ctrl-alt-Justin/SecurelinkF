@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+from typing import Any, Dict, Optional
 
 
 PREVIEW_PORT = 8081
@@ -55,15 +56,31 @@ class OrdinarySpeechPreview:
             except OSError:
                 pass
 
-    def publish(self, transcript: str, category: str, score: float):
+    def publish(
+        self,
+        transcript: str,
+        category: str,
+        score: float,
+        stage2: Optional[Dict[str, Any]] = None,
+    ):
         writer = self._subscriber
         if writer is None or writer.is_closing():
             return
-        payload = json.dumps({
+        body: Dict[str, Any] = {
             "transcript": transcript,
             "category": category,
             "score": float(score),
-        }, ensure_ascii=False).encode("utf-8") + b"\n"
+        }
+        if stage2 is not None:
+            body.update({
+                "stage2": dict(stage2),
+                "stage2_status": stage2.get("stage2_status"),
+                "stage2_model": stage2.get("stage2_model"),
+                "voice_tone": stage2.get("voice_tone"),
+                "context_reason": stage2.get("context_reason"),
+                "stage2_error": stage2.get("stage2_error"),
+            })
+        payload = json.dumps(body, ensure_ascii=False).encode("utf-8") + b"\n"
         if writer.transport.get_write_buffer_size() + len(payload) > MAX_BUFFER_BYTES:
             return
         try:

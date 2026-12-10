@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import 'stage2_status.dart';
 import 'word_error_rate.dart';
 
 const _previewPort = 8081;
@@ -101,7 +102,12 @@ class _OrdinarySpeechPreviewState extends State<OrdinarySpeechPreview> {
                   return;
                 }
                 _entries.value = [
-                  _PreviewEntry(transcript, category, score.toDouble()),
+                  _PreviewEntry(
+                    transcript,
+                    category,
+                    score.toDouble(),
+                    stage2: Stage2Info.fromJson(value, defaultStatus: 'SKIPPED'),
+                  ),
                   ..._entries.value.take(_entryLimit - 1),
                 ];
               } on FormatException {
@@ -170,11 +176,17 @@ class _OrdinarySpeechPreviewState extends State<OrdinarySpeechPreview> {
 }
 
 class _PreviewEntry {
-  _PreviewEntry(this.transcript, this.category, this.severity);
+  _PreviewEntry(
+    this.transcript,
+    this.category,
+    this.severity, {
+    this.stage2 = const Stage2Info(status: 'SKIPPED'),
+  });
 
   final String transcript;
   final String category;
   final double severity;
+  final Stage2Info stage2;
   String reference = '';
   WordErrorRate? wer;
 }
@@ -235,6 +247,10 @@ class _PreviewDialogState extends State<_PreviewDialog> {
                 Text(
                   '${entry.category} · Severity ${entry.severity.toStringAsFixed(2)}',
                 ),
+                const SizedBox(height: 8),
+                Stage2StatusChip(stage2: entry.stage2),
+                if (entry.stage2.isVerified)
+                  Stage2ContextReasonBox(reason: entry.stage2.contextReason),
                 const SizedBox(height: 16),
                 TextFormField(
                   key: ObjectKey(entry),

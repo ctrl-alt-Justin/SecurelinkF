@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:securelinkdb/mobile/screens/incidents_screen.dart';
 import 'package:securelinkdb/mobile/services/mobile_server_service.dart';
 import 'package:securelinkdb/mobile/widgets/mobile_components.dart';
+import 'package:securelinkdb/services/ble_provisioning_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -12,12 +13,14 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    BleProvisioningService().resetForTest();
     service = MobileServerService();
     service.resetStateForTest();
     service.setCloudTunnelUrl(null, enable: false);
   });
 
   tearDown(() {
+    BleProvisioningService().resetForTest();
     service.resetStateForTest();
     service.setCloudTunnelUrl(null, enable: false);
   });
@@ -110,7 +113,7 @@ void main() {
     expect(find.text('SecureLink'), findsOneWidget);
     expect(find.text('LAN LIVE'), findsOneWidget);
     expect(find.text('PIN-F360 • WI-FI LAN'), findsOneWidget);
-    expect(find.text('16kHz PDM • SPEEX VAD • OV2640 STANDBY'), findsOneWidget);
+    expect(find.text('16kHz PDM • SPEEX VAD • OV3660 STANDBY'), findsOneWidget);
     expect(find.text('LISTENING'), findsOneWidget);
     expect(find.text('MUTE PIN MIC'), findsOneWidget);
     // Real telemetry battery == -1 -> must not show fake 88% or '--%'
@@ -120,7 +123,7 @@ void main() {
     // Pipeline readiness strip & bottom navigation bar
     expect(find.text('Central Server'), findsOneWidget);
     expect(find.text('Local LittleFS'), findsOneWidget);
-    expect(find.text('OV2640 Camera'), findsOneWidget);
+    expect(find.text('OV3660 Camera'), findsOneWidget);
     expect(find.text('Monitor'), findsOneWidget);
     expect(find.text('Incidents'), findsOneWidget);
     expect(find.text('Network'), findsOneWidget);
@@ -181,6 +184,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('Paste URL'), findsOneWidget);
     expect(find.text('Connect & Save'), findsOneWidget);
+    expect(find.text('Scan for Nearby Pin (Bluetooth)'), findsOneWidget);
     expect(find.text('Wi-Fi SSID'), findsOneWidget);
     expect(find.text('Wi-Fi Password'), findsOneWidget);
     expect(find.text('Server Host'), findsOneWidget);
@@ -193,6 +197,7 @@ void main() {
     expect(find.text('LATEST CAPTURE'), findsOneWidget);
     await tester.tap(find.text('Switch Pin Wi-Fi'));
     await pumpTransition(tester);
+    expect(find.text('Scan for Nearby Pin (Bluetooth)'), findsOneWidget);
     expect(find.text('Deploy Wi-Fi to Pin'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -218,7 +223,7 @@ void main() {
     expect(find.text('Central Server Unreachable'), findsOneWidget);
     expect(find.text('Central Server'), findsOneWidget);
     expect(find.text('Local LittleFS'), findsOneWidget);
-    expect(find.text('OV2640 Camera'), findsOneWidget);
+    expect(find.text('OV3660 Camera'), findsOneWidget);
 
     // Check Incidents tab empty standby card readiness steps
     await tester.tap(find.text('Incidents'));
@@ -255,5 +260,104 @@ void main() {
     expect(find.text('PIN-F360 • WI-FI TUNNEL'), findsOneWidget);
     expect(find.text('LISTENING'), findsOneWidget);
     expect(find.text('System Armed & Monitoring'), findsOneWidget);
+  });
+
+  testWidgets('LiveMonitorScreen supports offline BLE pairing, mute/unmute, and Network tab control while Trusted Contact stays locked', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final ble = BleProvisioningService();
+    bool? lastBleMuteCommand;
+    ble.setConnectedPinForTest(
+      state: BlePinState(
+        deviceId: 'PIN-F360',
+        muted: false,
+        offlineMode: true,
+        recording: false,
+        wifiConnected: false,
+        batteryPct: 82,
+        offlineFiles: 2,
+        updatedAt: DateTime.now(),
+      ),
+      onSetMuted: (muted) async {
+        lastBleMuteCommand = muted;
+        return true;
+      },
+    );
+
+    await tester.pumpWidget(wrapForCompactPhone(LiveMonitorScreen(service: service)));
+    await pumpTransition(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('BLE OFFLINE'), findsOneWidget);
+    expect(find.text('PIN-F360 • BLE OFFLINE'), findsOneWidget);
+    expect(find.text('OFFLINE MODE • RECORDING READY'), findsOneWidget);
+    expect(find.text('82%'), findsOneWidget);
+    expect(find.text('MUTE PIN MIC'), findsOneWidget);
+
+    // Mute over BLE while server is offline
+    await tester.tap(find.text('MUTE PIN MIC'));
+    await pumpTransition(tester);
+    expect(lastBleMuteCommand, isTrue);
+    expect(ble.isConnectedPinMuted, isTrue);
+    expect(find.text('MIC MUTED • OFFLINE MODE'), findsOneWidget);
+    expect(find.text('MIC MUTED • TAP TO UNMUTE'), findsOneWidget);
+
+    // Unmute over BLE while server is offline
+    await tester.tap(find.text('MIC MUTED • TAP TO UNMUTE'));
+    await pumpTransition(tester);
+    expect(lastBleMuteCommand, isFalse);
+    expect(ble.isConnectedPinMuted, isFalse);
+    expect(find.text('OFFLINE MODE • RECORDING READY'), findsOneWidget);
+
+    // Jump to Network tab and inspect Connected BLE Pin Control Card
+    await tester.tap(find.byIcon(Icons.settings_outlined));
+    await pumpTransition(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.text('BLE CONNECTED'), findsOneWidget);
+    expect(find.text('OFFLINE MODE ACTIVE'), findsOneWidget);
+    expect(find.text('Mute Pin Mic'), findsOneWidget);
+    expect(find.text('Disconnect'), findsOneWidget);
+    expect(find.text('Deploy Wi-Fi to Pin'), findsOneWidget);
+    expect(find.text('Reset Pin Wi-Fi'), findsOneWidget);
+
+    // Toggle BLE mute from Network tab control card
+    await tester.ensureVisible(find.text('Mute Pin Mic'));
+    await tester.tap(find.text('Mute Pin Mic'));
+    await pumpTransition(tester);
+    expect(lastBleMuteCommand, isTrue);
+    expect(find.text('Unmute Pin Mic'), findsOneWidget);
+
+    // Switch to Trusted Contact -> hardware mute & Wi-Fi controls become locked
+    await service.addProtectedProfile(
+      name: 'Trusted Aunt',
+      category: 'Family',
+      role: 'Trusted Contact',
+      pinId: 'PIN-F360',
+      serverUrl: '',
+      makeActive: true,
+    );
+    await pumpTransition(tester);
+    expect(
+      find.textContaining('View-Only • Trusted Contact'),
+      findsWidgets,
+    );
+
+    final ElevatedButton muteBtnInNetwork = tester.widget(
+      find.widgetWithText(ElevatedButton, 'Unmute Pin Mic'),
+    );
+    expect(muteBtnInNetwork.onPressed, isNull);
+    final ElevatedButton deployBtn = tester.widget(
+      find.widgetWithText(ElevatedButton, 'Deploy Wi-Fi to Pin'),
+    );
+    expect(deployBtn.onPressed, isNull);
+
+    await tester.tap(find.text('Monitor'));
+    await pumpTransition(tester);
+    expect(find.text('HARDWARE LOCKED'), findsOneWidget);
   });
 }
