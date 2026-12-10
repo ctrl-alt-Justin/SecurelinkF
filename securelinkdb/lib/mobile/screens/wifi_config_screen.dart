@@ -25,7 +25,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDlgState) => AlertDialog(
-          backgroundColor: const Color(0xFF0F1422),
+          backgroundColor: const Color(0xFF10251D),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
           title: Row(
             children: [
@@ -155,7 +155,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                 Navigator.pop(ctx);
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    backgroundColor: const Color(0xFF131722),
+                    backgroundColor: const Color(0xFF11251F),
                     content: Text('Saved Wi-Fi "${chk.name}".'),
                   ),
                 );
@@ -179,7 +179,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF0F1422),
+      backgroundColor: const Color(0xFF10251D),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
@@ -340,7 +340,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                     messenger.showSnackBar(
                       SnackBar(
                         backgroundColor: ok
-                            ? const Color(0xFF131722)
+                            ? const Color(0xFF11251F)
                             : const Color(0xFF991B1B),
                         content: Text(
                           ok
@@ -371,7 +371,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF0F1422),
+        backgroundColor: const Color(0xFF10251D),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
         title: Row(
           children: [
@@ -402,7 +402,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
               Navigator.pop(ctx);
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(
-                  backgroundColor: Color(0xFF131722),
+                  backgroundColor: Color(0xFF11251F),
                   content: Text('Reset Pin Wi-Fi sent. Pins are entering setup mode.'),
                 ),
               );
@@ -428,7 +428,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
 
     return RefreshIndicator(
       color: MobileDesignSystem.primaryGreen,
-      backgroundColor: const Color(0xFF131722),
+      backgroundColor: const Color(0xFF11251F),
       onRefresh: () async {
         widget.service.reconnect();
       },
@@ -485,7 +485,7 @@ class _WifiConfigScreenState extends State<WifiConfigScreen> {
                     showModalBottomSheet(
                       context: context,
                       isScrollControlled: true,
-                      backgroundColor: const Color(0xFF141923),
+                      backgroundColor: const Color(0xFF142C24),
                       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
                       builder: (ctx) => ServerHostModal(service: widget.service),
                     );

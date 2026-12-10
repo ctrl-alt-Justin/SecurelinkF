@@ -68,7 +68,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF0E151A),
+      backgroundColor: const Color(0xFF0C1D17),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
@@ -83,7 +83,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF0E151A),
+      backgroundColor: const Color(0xFF0C1D17),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
@@ -99,7 +99,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF0F1422),
+      backgroundColor: const Color(0xFF10251D),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
@@ -260,7 +260,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF101622),
+        backgroundColor: const Color(0xFF142B23),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
           side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
@@ -338,7 +338,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
                   setState(() {});
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      backgroundColor: const Color(0xFF131722),
+                      backgroundColor: const Color(0xFF11251F),
                       content: Text('Alias removed for ${dev.id}.'),
                       duration: const Duration(seconds: 2),
                     ),
@@ -360,7 +360,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
                 setState(() {});
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    backgroundColor: const Color(0xFF131722),
+                    backgroundColor: const Color(0xFF11251F),
                     content: Text(
                       newName.isEmpty
                           ? 'Reset pin name to ${dev.id}'
@@ -388,7 +388,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF101622),
+        backgroundColor: const Color(0xFF142B23),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
           side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
@@ -429,7 +429,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
                 setState(() {});
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    backgroundColor: const Color(0xFF131722),
+                    backgroundColor: const Color(0xFF11251F),
                     content: Text('Pin ${dev.id} deleted successfully.'),
                     duration: const Duration(seconds: 3),
                   ),
@@ -454,7 +454,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF101622),
+        backgroundColor: const Color(0xFF142B23),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
           side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
@@ -515,7 +515,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
                 setState(() {});
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    backgroundColor: const Color(0xFF131722),
+                    backgroundColor: const Color(0xFF11251F),
                     content: Text('Pin ${dev.id} paired to ${widget.service.userName}!'),
                     duration: const Duration(seconds: 2),
                   ),
@@ -537,7 +537,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
   void _showQuickDeployModal(DeviceStatus dev) {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF0F1422),
+      backgroundColor: const Color(0xFF10251D),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -628,7 +628,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
 
     return RefreshIndicator(
       color: MobileDesignSystem.primaryGreen,
-      backgroundColor: const Color(0xFF0E151A),
+      backgroundColor: const Color(0xFF0C1D17),
       onRefresh: () async {
         await widget.service.searchForSmartPins();
         widget.service.reconnect();
@@ -709,7 +709,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
                       end: Alignment.bottomRight,
                     )
                   : LinearGradient(
-                      colors: [const Color(0xFF131B26), const Color(0xFF0B1017)],
+                      colors: [const Color(0xFF142D24), const Color(0xFF0C1D17)],
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                     ),
@@ -831,7 +831,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
                   gradient: LinearGradient(
                     colors: isMuted
                         ? const [Color(0xFF2B1219), Color(0xFF170B10)]
-                        : const [Color(0xFF131B26), Color(0xFF0B1017)],
+                        : const [Color(0xFF142D24), Color(0xFF0C1D17)],
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                   ),

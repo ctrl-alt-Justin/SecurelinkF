@@ -9,31 +9,31 @@ import '../services/mobile_server_service.dart';
 import 'pair_mobile_modal.dart';
 
 class MobileDesignSystem {
-  // Forensic Glassmorphism Obsidian Palette
-  static const Color bgDark = Color(0xFF0A0C10); // Deep Obsidian background
-  static const Color surface1 = Color(0xFF131722); // Forensic card surface
-  static const Color surfaceSheet = Color(0xFF171C28); // Bottom sheet surface
-  static const Color surface2 = Color(0xFF1A2030);
+  // SecureLink phthalo glass palette
+  static const Color bgDark = Color(0xFF071511); // Deep phthalo background
+  static const Color surface1 = Color(0xFF11251F); // Primary glass surface
+  static const Color surfaceSheet = Color(0xFF142B23); // Bottom sheet surface
+  static const Color surface2 = Color(0xFF19342A);
   static const Color surfaceBorder = Color(0x14FFFFFF); // 8% white subtle border
-  static const Color surfaceGradTop = Color(0xFF161B26);
-  static const Color surfaceGradBottom = Color(0xFF10141D);
-  static const Color filterTrackBg = Color(0xFF0E121A);
-  static const Color activePillBg = Color(0xFFF8FAFC);
-  static const Color ctaDarkTop = Color(0xFF1B2332);
-  static const Color ctaDarkBottom = Color(0xFF131924);
+  static const Color surfaceGradTop = Color(0xFF142C24);
+  static const Color surfaceGradBottom = Color(0xFF0E201A);
+  static const Color filterTrackBg = Color(0xFF0A1A15);
+  static const Color activePillBg = Color(0xFF9CEFD8);
+  static const Color ctaDarkTop = Color(0xFF19382E);
+  static const Color ctaDarkBottom = Color(0xFF112820);
   static const Color amberDark = Color(0xFFD97706);
-  static const Color navBarBg = Color(0xFF11151F);
+  static const Color navBarBg = Color(0xFF10241D);
 
   // Accents & Severity Tokens
   static const Color primaryGreen = Color(0xFF10B981); // Emerald
   static const Color primaryGreenBright = Color(0xFF10B981);
-  static const Color primaryGreenMint = Color(0xFF34D399);
-  static const Color primaryGreenSoft = Color(0xFF34D399);
+  static const Color primaryGreenMint = Color(0xFF55E2C0);
+  static const Color primaryGreenSoft = Color(0xFF55E2C0);
   static const Color deepGreenGlow = Color(0xFF064E3B);
   static const Color warmAmber = Color(0xFFF59E0B);
 
-  static const Color accentMint = Color(0xFF34D399);
-  static const Color accentCyan = Color(0xFF34D399);
+  static const Color accentMint = Color(0xFF55E2C0);
+  static const Color accentCyan = Color(0xFF55E2C0);
   static const Color accentIndigo = Color(0xFF7F6CFF);
   static const Color statusWarning = Color(0xFFEAB308); // Gold
   static const Color statusThreat = Color(0xFFF97316); // Tactical Orange
@@ -362,7 +362,7 @@ class _TacticalBackdropPainter extends CustomPainter {
 
     // 3. Faint 4% tactical `+` crosshair grid
     final gridPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.04)
+      ..color = MobileDesignSystem.accentMint.withValues(alpha: 0.018)
       ..strokeWidth = 1.0
       ..strokeCap = StrokeCap.square;
 
@@ -1038,7 +1038,7 @@ class _ServerHostModalState extends State<ServerHostModal> {
           if (notify) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                backgroundColor: const Color(0xFF0E151A),
+                backgroundColor: const Color(0xFF0C1D17),
                 content: Text(
                   'Auto-detected active tunnel: $fetched',
                   style: const TextStyle(color: MobileDesignSystem.primaryGreenMint),
@@ -1174,7 +1174,7 @@ class _ServerHostModalState extends State<ServerHostModal> {
                       showModalBottomSheet(
                         context: context,
                         isScrollControlled: true,
-                        backgroundColor: const Color(0xFF0E151A),
+                        backgroundColor: const Color(0xFF0C1D17),
                         shape: const RoundedRectangleBorder(
                           borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
                         ),
@@ -1207,7 +1207,7 @@ class _ServerHostModalState extends State<ServerHostModal> {
                         end: Alignment.bottomRight,
                       )
                     : LinearGradient(
-                        colors: [const Color(0xFF131B26), const Color(0xFF0B1017)],
+                        colors: [const Color(0xFF142D24), const Color(0xFF0C1D17)],
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                       ),
@@ -1349,7 +1349,7 @@ class _ServerHostModalState extends State<ServerHostModal> {
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
-                              backgroundColor: Color(0xFF0E151A),
+                              backgroundColor: Color(0xFF0C1D17),
                               content: Text('Pasted Cloudflare Tunnel URL from clipboard!', style: TextStyle(color: MobileDesignSystem.primaryGreenMint)),
                               duration: Duration(seconds: 1),
                             ),
@@ -1424,7 +1424,7 @@ class _ServerHostModalState extends State<ServerHostModal> {
                             });
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
-                                backgroundColor: const Color(0xFF0E151A),
+                                backgroundColor: const Color(0xFF0C1D17),
                                 content: Text(
                                   found
                                       ? 'Discovered Central System at ${widget.service.host}:${widget.service.port}!'
@@ -1880,7 +1880,7 @@ class _PairPinModalState extends State<PairPinModal> {
                         widget.onPaired?.call();
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
-                            backgroundColor: const Color(0xFF0E151A),
+                            backgroundColor: const Color(0xFF0C1D17),
                             content: Text(
                               'Pin ${dev.id} successfully paired!',
                               style: const TextStyle(color: MobileDesignSystem.primaryGreenMint),
@@ -2032,7 +2032,7 @@ class _PairPinModalState extends State<PairPinModal> {
                     widget.onPaired?.call();
                     messenger.showSnackBar(
                       SnackBar(
-                        backgroundColor: const Color(0xFF0E151A),
+                        backgroundColor: const Color(0xFF0C1D17),
                         content: Text(
                           'Smart Pin ${pinId.toUpperCase()} paired to ${widget.service.userName}!',
                           style: const TextStyle(color: MobileDesignSystem.primaryGreenMint),
@@ -2404,8 +2404,8 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
         const SnackBar(
           backgroundColor: MobileDesignSystem.warmAmber,
           content: Text(
-            'Tap "Scan for Nearby Pin (Bluetooth)" and select a SecureLink pin first.',
-            style: TextStyle(color: Color(0xFF0A0C10), fontWeight: FontWeight.w700),
+            'Tap "Find nearby badge" and select your SecureLink badge first.',
+            style: TextStyle(color: Color(0xFF071511), fontWeight: FontWeight.w700),
           ),
         ),
       );
@@ -2533,7 +2533,7 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
       const SnackBar(
         backgroundColor: MobileDesignSystem.surface1,
         content: Text(
-          'Reset command queued via OTA. Tap Scan for Nearby Pin (Bluetooth) to reprovision.',
+          'Reset command queued via OTA. Tap "Find nearby badge" to set up Wi-Fi again.',
           style: TextStyle(color: MobileDesignSystem.primaryGreenMint),
         ),
       ),
@@ -2673,7 +2673,7 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
       children: [
         Text(
           plain
-              ? 'STEP 1 • PAIR WITH DESKTOP / SCHOOL SERVER'
+              ? '1. Connect to the dashboard'
               : 'SECTION A • SERVER / CLOUDFLARE TUNNEL',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -2710,13 +2710,13 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
                       width: 36,
                       height: 36,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF0A0C10).withValues(alpha: 0.14),
+                        color: const Color(0xFF071511).withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: const Icon(
                         Icons.qr_code_scanner_rounded,
                         size: 21,
-                        color: Color(0xFF0A0C10),
+                        color: Color(0xFF071511),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -2726,22 +2726,22 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           const Text(
-                            'Scan Dashboard QR to Pair',
+                            'Scan dashboard QR code',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              color: Color(0xFF0A0C10),
+                              color: Color(0xFF071511),
                               fontSize: 14.5,
                               fontWeight: FontWeight.w900,
                             ),
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'Point your camera at the SecureLink Desktop QR code',
+                            'Use the QR code shown on the SecureLink dashboard.',
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              color: const Color(0xFF0A0C10).withValues(alpha: 0.78),
+                              color: const Color(0xFF071511).withValues(alpha: 0.78),
                               fontSize: 11.5,
                               fontWeight: FontWeight.w600,
                               height: 1.25,
@@ -2753,7 +2753,7 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
                     const SizedBox(width: 6),
                     const Icon(
                       Icons.chevron_right_rounded,
-                      color: Color(0xFF0A0C10),
+                      color: Color(0xFF071511),
                       size: 20,
                     ),
                   ],
@@ -2800,7 +2800,7 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
                 iconColor: Colors.white60,
                 collapsedIconColor: Colors.white54,
                 title: const Text(
-                  'Advanced: Enter Server URL Manually',
+                  'Advanced: Enter dashboard address',
                   style: TextStyle(
                     color: Colors.white70,
                     fontSize: 12,
@@ -3037,7 +3037,7 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
                           ? MobileDesignSystem.warmAmber
                           : MobileDesignSystem.ctaDarkTop,
                       foregroundColor: isMuted
-                          ? const Color(0xFF0A0C10)
+                          ? const Color(0xFF071511)
                           : Colors.white,
                       side: BorderSide(
                         color: isMuted
@@ -3109,7 +3109,7 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
       children: [
         Text(
           plain
-              ? 'STEP 2 • CONNECT SAFETY PIN VIA BLUETOOTH'
+              ? '2. Connect your badge'
               : 'SECTION B • PIN WI-FI PROVISIONING (BLUETOOTH)',
           style: MobileDesignSystem.mono(
             fontSize: 10.5,
@@ -3172,7 +3172,7 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'Bluetooth Direct Control & Wi-Fi: Even when the desktop server is offline, scan and connect to a nearby SecureLink-XXXX pin over Bluetooth to mute/unmute the mic or push 2.4 GHz Wi-Fi credentials while the pin keeps running in offline mode.',
+                  'Find your nearby badge with Bluetooth. You can control its microphone and set up Wi-Fi even if the dashboard is offline.',
                   style: TextStyle(
                     color: Colors.white.withValues(alpha: 0.78),
                     fontSize: 11.5,
@@ -3209,7 +3209,7 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
             label: Text(
               isScanning
                   ? 'Scanning for SecureLink Pins...'
-                  : 'Scan for Nearby Pin (Bluetooth)',
+                  : 'Find nearby badge',
               style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
             ),
             style: OutlinedButton.styleFrom(
@@ -3343,7 +3343,7 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
           enabled: !isTrustedReadOnly,
           style: const TextStyle(color: Colors.white, fontSize: 13.5),
           decoration: _fieldDecoration(
-            label: 'Wi-Fi SSID',
+            label: 'Wi-Fi network name',
             hint: '2.4 GHz Wi-Fi or Phone Hotspot',
           ),
         ),
@@ -3374,7 +3374,7 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
           enabled: !isTrustedReadOnly,
           style: MobileDesignSystem.mono(fontSize: 12.5, color: Colors.white),
           decoration: _fieldDecoration(
-            label: 'Server Host',
+            label: 'Dashboard address',
             hint: 'https://<tunnel>.trycloudflare.com or server LAN IP',
           ),
         ),
@@ -3394,18 +3394,18 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
                     width: 16,
                     height: 16,
                     child: CircularProgressIndicator(
-                      color: Color(0xFF0A0C10),
+                      color: Color(0xFF071511),
                       strokeWidth: 2,
                     ),
                   )
                 : const Icon(Icons.wifi_protected_setup_rounded, size: 18),
             label: Text(
-              _isDeployingWifi ? 'Provisioning Pin...' : 'Deploy Wi-Fi to Pin',
+              _isDeployingWifi ? 'Sending Wi-Fi settings…' : 'Send Wi-Fi settings',
               style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
             ),
             style: ElevatedButton.styleFrom(
               backgroundColor: MobileDesignSystem.primaryGreen,
-              foregroundColor: const Color(0xFF0A0C10),
+              foregroundColor: const Color(0xFF071511),
               disabledBackgroundColor: Colors.white.withValues(alpha: 0.08),
               disabledForegroundColor: Colors.white38,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -3413,6 +3413,10 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
           ),
         ),
         const SizedBox(height: 10),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          title: const Text('Advanced & recovery'),
+          children: [
         SizedBox(
           width: double.infinity,
           height: 44,
@@ -3434,7 +3438,7 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
                   )
                 : const Icon(Icons.restart_alt_rounded, size: 17),
             label: Text(
-              _isResettingWifi ? 'Resetting Pin Wi-Fi...' : 'Reset Pin Wi-Fi',
+              _isResettingWifi ? 'Resetting badge Wi-Fi…' : 'Reset badge Wi-Fi',
               style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
             ),
             style: OutlinedButton.styleFrom(
@@ -3449,6 +3453,8 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
             ),
           ),
         ),
+          ],
+        ),
       ],
     );
   }
@@ -3462,7 +3468,15 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            DisplayModeToggleCard(service: widget.service),
+            const Text(
+              'Set up SecureLink',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Connect the dashboard first, then set up your badge.',
+              style: TextStyle(color: Colors.white70, height: 1.4),
+            ),
             const SizedBox(height: 14),
             TopLitGlassCard(
               padding: const EdgeInsets.all(16),
@@ -3470,10 +3484,11 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
             ),
             const SizedBox(height: 14),
             TopLitGlassCard(
-              borderTint: MobileDesignSystem.warmAmber.withValues(alpha: 0.55),
               padding: const EdgeInsets.all(16),
               child: _buildSectionBContent(),
             ),
+            const SizedBox(height: 14),
+            DisplayModeToggleCard(service: widget.service),
           ],
         ),
       );
@@ -3638,7 +3653,7 @@ class FloatingGlassBottomNavBar extends StatelessWidget {
                                 fontWeight: FontWeight.w900,
                                 color: hasDanger
                                     ? Colors.white
-                                    : const Color(0xFF0A0C10),
+                                    : const Color(0xFF071511),
                               ),
                             ),
                           ),
@@ -3687,13 +3702,13 @@ class FloatingGlassBottomNavBar extends StatelessWidget {
                 children: [
                   buildTab(
                     index: 0,
-                    label: 'Monitor',
+                    label: 'Home',
                     icon: Icons.shield_outlined,
                     activeIcon: Icons.shield_rounded,
                   ),
                   buildTab(
                     index: 1,
-                    label: 'Incidents',
+                    label: 'Alerts',
                     icon: Icons.format_list_bulleted_rounded,
                     activeIcon: Icons.format_list_bulleted_rounded,
                     badgeCount: incidentCount,
@@ -3701,7 +3716,7 @@ class FloatingGlassBottomNavBar extends StatelessWidget {
                   ),
                   buildTab(
                     index: 2,
-                    label: 'Network',
+                    label: 'Setup',
                     icon: Icons.wifi_rounded,
                     activeIcon: Icons.wifi_rounded,
                   ),
@@ -3757,8 +3772,8 @@ class DisplayModeToggleCard extends StatelessWidget {
             children: [
               Text(
                 plain
-                    ? 'Plain-Language Parent Mode'
-                    : 'Technical Telemetry Mode',
+                    ? 'Simple display'
+                    : 'Technical display',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
@@ -3770,8 +3785,8 @@ class DisplayModeToggleCard extends StatelessWidget {
               const SizedBox(height: 2),
               Text(
                 plain
-                    ? 'Consumer-friendly status & plain alerts (tap to switch)'
-                    : 'Hardware IDs, PDM/VAD stream & node telemetry',
+                    ? 'Plain-language status and alerts. This does not change access.'
+                    : 'Show device IDs and technical diagnostics.',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
@@ -3962,7 +3977,7 @@ class _ProtectedProfilesSheetState extends State<ProtectedProfilesSheet> {
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
                             color: selected
-                                ? const Color(0xFF0A0C10)
+                                ? const Color(0xFF071511)
                                 : Colors.white70,
                           ),
                           side: BorderSide(
@@ -3999,7 +4014,7 @@ class _ProtectedProfilesSheetState extends State<ProtectedProfilesSheet> {
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
                             color: selected
-                                ? const Color(0xFF0A0C10)
+                                ? const Color(0xFF071511)
                                 : Colors.white70,
                           ),
                           side: BorderSide(
@@ -4073,7 +4088,7 @@ class _ProtectedProfilesSheetState extends State<ProtectedProfilesSheet> {
                 onPressed: () => Navigator.pop(dlgCtx, true),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: MobileDesignSystem.primaryGreen,
-                  foregroundColor: const Color(0xFF0A0C10),
+                  foregroundColor: const Color(0xFF071511),
                 ),
                 child: Text(
                   isEditing ? 'Save Profile' : 'Add Profile',
@@ -4386,7 +4401,7 @@ class _ProtectedProfilesSheetState extends State<ProtectedProfilesSheet> {
                   ),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: MobileDesignSystem.primaryGreen,
-                    foregroundColor: const Color(0xFF0A0C10),
+                    foregroundColor: const Color(0xFF071511),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(13),
                     ),

@@ -300,11 +300,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
     final bool isMuted = pinLiveServer
         ? (widget.service.isPinMutedFor(pin.id) || pin.muted)
         : (pinLiveBle ? _bleService.isConnectedPinMuted : false);
-    final Color backdropGlow = !pinLive
-        ? MobileDesignSystem.statusDanger
-        : (isMuted
-            ? MobileDesignSystem.warmAmber
-            : MobileDesignSystem.primaryGreen);
+    const backdropGlow = MobileDesignSystem.primaryGreenMint;
 
     return Stack(
       children: [
@@ -376,6 +372,11 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: [
+          const Text(
+            'Badge status',
+            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 10),
           _buildHeroPinCard(),
           const SizedBox(height: 12),
           _buildPipelineReadinessStrip(serverOnline, pinLive, pinLiveBle, isMuted),
@@ -384,14 +385,14 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
             children: [
               Expanded(
                 child: Text(
-                  'LATEST CAPTURE',
+                  'Latest alert',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: MobileDesignSystem.mono(
-                    fontSize: 11,
+                    fontSize: 13,
                     fontWeight: FontWeight.w700,
-                    color: Colors.white54,
-                    letterSpacing: 0.9,
+                    color: Colors.white70,
+                    letterSpacing: 0.2,
                   ),
                 ),
               ),
@@ -507,7 +508,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
                 ? 'PAUSED'
                 : (bleState?.recording == true ? 'RECORDING' : 'OFFLINE REC')))
         : (plain
-            ? ((pinLive || !serverOnline) ? 'Ready' : 'Offline')
+            ? (pinLive ? 'Ready' : 'Unknown')
             : (pinLive ? 'STANDBY' : (!serverOnline ? 'BUFFERING' : 'IDLE')));
 
     final Color camColor = !pinLive
@@ -516,7 +517,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
             ? MobileDesignSystem.warmAmber
             : MobileDesignSystem.primaryGreenMint);
     final String camState = plain
-        ? ((pinLive && !isMuted) ? 'Armed' : 'Standby')
+        ? (!pinLive ? 'Unknown' : (isMuted ? 'Paused' : 'Ready'))
         : (!pinLive
             ? 'SLEEP'
             : (isMuted ? 'PAUSED' : (pinLiveBle ? 'STANDBY' : 'ARMED')));
@@ -529,7 +530,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
         child: Row(
           children: [
             item(
-              title: plain ? 'Alert Network' : 'Central Server',
+              title: plain ? 'Dashboard' : 'Central Server',
               status: serverState,
               color: serverColor,
             ),
@@ -539,7 +540,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
               color: Colors.white.withValues(alpha: 0.08),
             ),
             item(
-              title: plain ? 'Backup Memory' : 'Local LittleFS',
+              title: plain ? 'Badge storage' : 'Local LittleFS',
               status: fsState,
               color: fsColor,
             ),
@@ -549,7 +550,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
               color: Colors.white.withValues(alpha: 0.08),
             ),
             item(
-              title: plain ? 'Emergency Photo' : 'OV3660 Camera',
+              title: plain ? 'Camera' : 'OV3660 Camera',
               status: camState,
               color: camColor,
             ),
@@ -569,7 +570,13 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              const Text(
+                'Alert history',
+                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 10),
               if (isTrustedReadOnly)
                 Container(
                   width: double.infinity,
@@ -611,7 +618,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
                 children: [
                   Expanded(
                     child: Text(
-                      'INCIDENT FEED',
+                      'Flagged events',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: MobileDesignSystem.mono(
@@ -623,7 +630,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
                     ),
                   ),
                   Text(
-                    '${filtered.length} CAPTURED',
+                    '${filtered.length} shown',
                     style: MobileDesignSystem.mono(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
@@ -664,16 +671,10 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
 
   Widget _buildTopBar() {
     final isOnline = widget.service.isConnected;
-    final isTunnel = widget.service.isDirectCloudTunnel;
-    final bleConnected = _bleService.isPinConnected;
     final statusColor = isOnline
-        ? MobileDesignSystem.primaryGreen
-        : (bleConnected
-            ? MobileDesignSystem.warmAmber
-            : MobileDesignSystem.statusDanger);
-    final statusLabel = !isOnline
-        ? (bleConnected ? 'BLE OFFLINE' : 'OFFLINE')
-        : (isTunnel ? 'TUNNEL LIVE' : 'LAN LIVE');
+        ? MobileDesignSystem.primaryGreenMint
+        : MobileDesignSystem.warmAmber;
+    final statusLabel = isOnline ? 'Dashboard connected' : 'Dashboard offline';
 
     Widget topBarActionButton({
       required String tooltip,
@@ -734,24 +735,30 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
     return Row(
       children: [
         Expanded(
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Flexible(
-                child: Text(
-                  'SecureLink',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 21,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.5,
+              const Row(
+                children: [
+                  MobileSecureLinkLogo(size: 25),
+                  SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      'SecureLink',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 24,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.6,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: GestureDetector(
+              const SizedBox(height: 5),
+              GestureDetector(
                   onTap: _openPinNetworkSetup,
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -780,22 +787,16 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
                             statusLabel,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: MobileDesignSystem.mono(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              color: isOnline
-                                  ? MobileDesignSystem.primaryGreenMint
-                                  : (bleConnected
-                                      ? const Color(0xFFFCD34D)
-                                      : const Color(0xFFFCA5A5)),
-                              letterSpacing: 0.5,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: statusColor,
                             ),
                           ),
                         ),
                       ],
                     ),
                   ),
-                ),
               ),
             ],
           ),
@@ -900,7 +901,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
             child: Text(
               isTrusted
                   ? 'TRUSTED CONTACT'
-                  : (isPlain ? 'PARENT VIEW' : profile.roleBadgeLabel),
+                  : (isPlain ? 'Simple view' : profile.roleBadgeLabel),
               style: MobileDesignSystem.mono(
                 fontSize: 9.5,
                 fontWeight: FontWeight.w800,
@@ -982,12 +983,12 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
     } else if (!serverOnline) {
       statusDotColor = MobileDesignSystem.warmAmber;
       statusTextColor = const Color(0xFFFCD34D);
-      statusText = plain ? 'Saving Offline Until Reconnected' : 'OFFLINE BUFFERING';
+      statusText = plain ? 'Badge status unavailable' : 'DASHBOARD OFFLINE';
       waveformState = AcousticWaveformState.offline;
     } else if (!pinLiveServer) {
       statusDotColor = MobileDesignSystem.statusDanger;
       statusTextColor = MobileDesignSystem.statusDanger;
-      statusText = plain ? 'Saving Offline Until Reconnected' : 'DISCONNECTED';
+      statusText = plain ? 'Badge status unavailable' : 'DISCONNECTED';
       waveformState = AcousticWaveformState.offline;
     } else if (isMuted) {
       statusDotColor = MobileDesignSystem.warmAmber;
@@ -997,7 +998,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
     } else {
       statusDotColor = MobileDesignSystem.primaryGreen;
       statusTextColor = MobileDesignSystem.primaryGreen;
-      statusText = plain ? 'Active & Protecting' : 'LISTENING';
+      statusText = plain ? 'Monitoring active' : 'LISTENING';
       waveformState = AcousticWaveformState.listening;
     }
 
@@ -1032,7 +1033,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
       }
     } else {
       specText = plain
-          ? 'Voice & Emergency Camera Ready'
+          ? (pinLive ? 'Microphone and camera' : 'Live badge information unavailable')
           : '16kHz PDM • SPEEX VAD • OV3660 STANDBY';
     }
 
@@ -1243,7 +1244,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: !canMute
-                    ? const [Color(0xFF141924), Color(0xFF0E121B)]
+                    ? const [Color(0xFF172920), Color(0xFF0F211B)]
                     : (isMuted
                         ? const [
                             MobileDesignSystem.warmAmber,
@@ -1305,7 +1306,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
                               child: CircularProgressIndicator(
                                 strokeWidth: 2,
                                 color: isMuted
-                                    ? const Color(0xFF0A0C10)
+                                    ? const Color(0xFF071511)
                                     : MobileDesignSystem.primaryGreenMint,
                               ),
                             ),
@@ -1344,7 +1345,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
                                   : Icons.mic_off_rounded,
                               size: 19,
                               color: canMute
-                                  ? const Color(0xFF0A0C10)
+                                  ? const Color(0xFF071511)
                                   : Colors.white38,
                             ),
                             const SizedBox(width: 9),
@@ -1360,7 +1361,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
                                                 ? 'WAITING FOR NETWORK'
                                                 : 'CENTRAL OFFLINE')
                                             : (plain
-                                                ? 'SAFETY PIN OFFLINE'
+                                                ? 'Badge offline'
                                                 : 'PIN OFFLINE'))
                                         : (isMuted
                                             ? (plain
@@ -1376,7 +1377,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
                               color: !canMute
                                   ? Colors.white38
                                   : (isMuted
-                                      ? const Color(0xFF0A0C10)
+                                      ? const Color(0xFF071511)
                                       : Colors.white),
                             ),
                           ),
@@ -1449,7 +1450,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
                   style: MobileDesignSystem.mono(
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
-                    color: active ? const Color(0xFF0A0C10) : Colors.white70,
+                    color: active ? const Color(0xFF071511) : Colors.white70,
                     letterSpacing: 0.3,
                   ),
                 ),
@@ -1458,7 +1459,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
                   decoration: BoxDecoration(
                     color: active
-                        ? const Color(0xFF0A0C10).withValues(alpha: 0.12)
+                        ? const Color(0xFF071511).withValues(alpha: 0.12)
                         : (tint ?? Colors.white).withValues(alpha: 0.10),
                     borderRadius: BorderRadius.circular(6),
                   ),
@@ -1468,7 +1469,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
                       fontSize: 9.5,
                       fontWeight: FontWeight.w800,
                       color: active
-                          ? const Color(0xFF0A0C10)
+                          ? const Color(0xFF071511)
                           : (tint ?? Colors.white60),
                     ),
                   ),
@@ -1614,8 +1615,8 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
           SizedBox(height: compact ? 10 : 14),
           Text(
             serverOnline
-                ? 'System Armed & Monitoring'
-                : 'Central Server Unreachable',
+                ? 'No alerts to show'
+                : 'Dashboard unavailable',
             textAlign: TextAlign.center,
             style: const TextStyle(
               color: Colors.white,
@@ -1628,7 +1629,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
           Text(
             serverOnline
                 ? (compact || _severityFilter == _SeverityFilter.all
-                    ? 'Acoustic pipeline active. Captured DANGER, THREAT, and WARNING events stream here in real time.'
+                    ? 'Flagged events will appear here when available.'
                     : 'No captured incidents match the selected severity filter.')
                 : 'Local device offline buffering active — pull down or tap Sync Pin once Central System is reachable.',
             textAlign: TextAlign.center,
@@ -1707,7 +1708,9 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(
-                          '$sevLabel • ${inc.threatScore.toStringAsFixed(1)}/10',
+                          widget.service.isPlainLanguageMode
+                              ? sevLabel
+                              : '$sevLabel • ${inc.threatScore.toStringAsFixed(1)}/10',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: MobileDesignSystem.mono(
@@ -1766,7 +1769,10 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
 
             // Row 2: Full-width category title (wraps cleanly on compact phones, no premature truncation)
             Text(
-              inc.flagType,
+              widget.service.isPlainLanguageMode &&
+                      inc.flagType.toLowerCase().contains('ambiguous')
+                  ? 'Needs review'
+                  : inc.flagType,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
@@ -1849,7 +1855,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
                 GestureDetector(
                   onTap: () => _openIncidentDossier(inc),
                   child: const Text(
-                    'Inspect Dossier →',
+                    'View alert →',
                     style: TextStyle(
                       color: Colors.white70,
                       fontSize: 12,
@@ -2306,7 +2312,7 @@ class _IncidentDossierSheetState extends State<IncidentDossierSheet> {
                     children: [
                       Expanded(
                         child: Text(
-                          'Masked snapshot',
+                          'Masked photo',
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 13.5,
@@ -2454,7 +2460,7 @@ class _IncidentDossierSheetState extends State<IncidentDossierSheet> {
                         SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Camera in low-power sleep — triggers exclusively on DANGER events',
+                            'No photo attached to this alert.',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(color: Colors.white60, fontSize: 11.5),
@@ -2482,7 +2488,7 @@ class _IncidentDossierSheetState extends State<IncidentDossierSheet> {
                         children: [
                           Expanded(
                             child: Text(
-                              'FORENSIC TRANSCRIPT',
+                              'Transcript',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: MobileDesignSystem.mono(
@@ -2574,7 +2580,7 @@ class _IncidentDossierSheetState extends State<IncidentDossierSheet> {
                                 isPlaying
                                     ? Icons.pause_rounded
                                     : Icons.play_arrow_rounded,
-                                color: const Color(0xFF0A0C10),
+                                color: const Color(0xFF071511),
                                 size: 24,
                               ),
                             ),
@@ -2624,7 +2630,7 @@ class _IncidentDossierSheetState extends State<IncidentDossierSheet> {
                         children: [
                           Expanded(
                             child: Text(
-                              'ACOUSTIC EVIDENCE',
+                              'Audio recording',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: MobileDesignSystem.mono(
@@ -2695,12 +2701,12 @@ class _IncidentDossierSheetState extends State<IncidentDossierSheet> {
                     icon: const Icon(
                       Icons.ios_share_rounded,
                       size: 18,
-                      color: Color(0xFF0A0C10),
+                      color: Color(0xFF071511),
                     ),
                     label: const Text(
-                      'Export Incident Dossier',
+                      'Export incident report',
                       style: TextStyle(
-                        color: Color(0xFF0A0C10),
+                        color: Color(0xFF071511),
                         fontSize: 14,
                         fontWeight: FontWeight.w800,
                       ),

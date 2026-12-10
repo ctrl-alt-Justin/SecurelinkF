@@ -415,7 +415,7 @@ class _PairMobileCentralSystemModalState extends State<PairMobileCentralSystemMo
                     onDetect: _onDetect,
                     errorBuilder: (context, error) {
                       return Container(
-                        color: const Color(0xFF131722),
+                        color: const Color(0xFF11251F),
                         alignment: Alignment.center,
                         padding: const EdgeInsets.all(16),
                         child: Column(

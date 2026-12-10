@@ -791,6 +791,7 @@ class DashboardShell extends StatefulWidget {
 
 class _DashboardShellState extends State<DashboardShell> with WindowListener {
   AppTab tab = AppTab.overview;
+  String? _incidentToReview;
   bool maximized = false;
   bool refreshing = false;
   DashboardStatus currentStatus = DashboardStatus.safe;
@@ -1853,9 +1854,17 @@ class _DashboardShellState extends State<DashboardShell> with WindowListener {
           isServerConnected: isServerConnected,
           bufferDurationSeconds: bufferDurationSeconds,
           onOpenPinSetup: _openPinSetupDialog,
+          onReviewIncident: (id) => setState(() {
+            _incidentToReview = id;
+            tab = AppTab.incidents;
+          }),
         );
       case AppTab.incidents:
-        return _IncidentsPage(incidents: liveIncidents);
+        return _IncidentsPage(
+          key: ValueKey(_incidentToReview),
+          incidents: liveIncidents,
+          initialIncidentId: _incidentToReview,
+        );
       case AppTab.devices:
         return _DevicesPage(
           devices: liveDevices,
@@ -2042,11 +2051,11 @@ class _Sidebar extends StatelessWidget {
           const _SideLabel('MONITORING'),
           _SideItem(icon: Icons.space_dashboard_rounded, label: 'Overview', active: tab == AppTab.overview, onTap: () => onTabChanged(AppTab.overview)),
           _SideItem(icon: Icons.receipt_long_rounded, label: 'Incidents & Evidence', active: tab == AppTab.incidents, onTap: () => onTabChanged(AppTab.incidents)),
-          _SideItem(icon: Icons.devices_other_rounded, label: 'Hardware Pins', active: tab == AppTab.devices, onTap: () => onTabChanged(AppTab.devices)),
-          _SideItem(icon: Icons.bar_chart_rounded, label: 'Speech Analytics', active: tab == AppTab.analytics, onTap: () => onTabChanged(AppTab.analytics)),
+          _SideItem(icon: Icons.devices_other_rounded, label: 'Badges', active: tab == AppTab.devices, onTap: () => onTabChanged(AppTab.devices)),
+          _SideItem(icon: Icons.bar_chart_rounded, label: 'Reports', active: tab == AppTab.analytics, onTap: () => onTabChanged(AppTab.analytics)),
           const SizedBox(height: 12),
           const _SideLabel('SYSTEM'),
-          _SideItem(icon: Icons.tune_rounded, label: 'Configuration', active: tab == AppTab.configuration, onTap: () => onTabChanged(AppTab.configuration)),
+          _SideItem(icon: Icons.tune_rounded, label: 'Settings', active: tab == AppTab.configuration, onTap: () => onTabChanged(AppTab.configuration)),
           const Spacer(),
           _ServerCard(
             isServerConnected: isServerConnected,
@@ -2422,17 +2431,17 @@ class _Header extends StatelessWidget {
   String get title => switch (tab) {
         AppTab.overview => 'Overview',
         AppTab.incidents => 'Incidents & Evidence',
-        AppTab.devices => 'Hardware Smart Pins',
-        AppTab.analytics => 'Speech & Model Analytics',
-        AppTab.configuration => 'Fleet Configuration',
+        AppTab.devices => 'Badges',
+        AppTab.analytics => 'Reports',
+        AppTab.configuration => 'Settings',
       };
 
   String get subtitle => switch (tab) {
-        AppTab.overview => 'Live system status, acoustic telemetry & incident queue',
-        AppTab.incidents => 'Review speech transcripts, audio playback & camera snapshots',
-        AppTab.devices => 'Monitor XIAO ESP32S3 wearable pins (160MHz Standard & 200mAh LiPo)',
-        AppTab.analytics => 'Tagalog RoBERTa threat distribution & research metrics',
-        AppTab.configuration => 'Configure pre-trigger buffer duration, silence timeouts & camera policies',
+        AppTab.overview => 'See recent alerts and whether badges are online',
+        AppTab.incidents => 'Review alerts and available evidence',
+        AppTab.devices => 'See badge status, battery level, and connections',
+        AppTab.analytics => 'See how SecureLink grouped flagged events by priority',
+        AppTab.configuration => 'Manage Wi-Fi, recording, and camera settings',
       };
 
   Future<void> _showPairDeviceChooser(BuildContext context) async {
@@ -3500,6 +3509,7 @@ class _HeaderStatusPicker extends StatelessWidget {
 
 class _OverviewPage extends StatelessWidget {
   final List<Incident> incidents;
+  final ValueChanged<String> onReviewIncident;
   final List<DeviceStatus> devices;
   final DashboardStatus status;
   final ValueChanged<DashboardStatus> onStatusChanged;
@@ -3515,6 +3525,7 @@ class _OverviewPage extends StatelessWidget {
     required this.isServerConnected,
     required this.bufferDurationSeconds,
     required this.onOpenPinSetup,
+    required this.onReviewIncident,
   });
 
   @override
@@ -3535,7 +3546,7 @@ class _OverviewPage extends StatelessWidget {
                 const SizedBox(height: 10),
                 _MetricStrip(active: active, nonNormal: nonNormal, danger: danger),
                 const SizedBox(height: 10),
-                SizedBox(height: 380, child: _RecentIncidents(incidents)),
+                SizedBox(height: 380, child: _RecentIncidents(incidents, onReviewIncident: onReviewIncident)),
                 const SizedBox(height: 10),
                 SizedBox(height: 280, child: _CompactDeviceList(devices, onOpenPinSetup: onOpenPinSetup)),
                 const SizedBox(height: 10),
@@ -3561,7 +3572,7 @@ class _OverviewPage extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(flex: 7, child: _RecentIncidents(incidents)),
+                  Expanded(flex: 7, child: _RecentIncidents(incidents, onReviewIncident: onReviewIncident)),
                   const SizedBox(width: 10),
                   Expanded(flex: 5, child: _CompactDeviceList(devices, onOpenPinSetup: onOpenPinSetup)),
                 ],
@@ -3695,13 +3706,11 @@ class _MetricStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Expanded(child: _MetricCard(label: 'ACTIVE PINS', value: '$active', caption: '160MHz Xiao S3 Connected', icon: Icons.sensors_rounded, color: const Color(0xFF61D9AA))),
+        Expanded(child: _MetricCard(label: 'BADGES ONLINE', value: '$active', caption: 'Connected to this dashboard', icon: Icons.sensors_rounded, color: const Color(0xFF61D9AA))),
         const SizedBox(width: 10),
-        Expanded(child: _MetricCard(label: 'THREAT ALERTS', value: '$nonNormal', caption: 'verbal & extortion events', icon: Icons.warning_amber_rounded, color: const Color(0xFFFFC45D))),
+        Expanded(child: _MetricCard(label: 'FLAGGED EVENTS', value: '$nonNormal', caption: 'All priority levels above normal', icon: Icons.warning_amber_rounded, color: const Color(0xFFFFC45D))),
         const SizedBox(width: 10),
-        Expanded(child: _MetricCard(label: 'DANGER ESCALATIONS', value: '$danger', caption: 'OV3660 snapshot triggered', icon: Icons.emergency_rounded, color: const Color(0xFFFF5E72))),
-        const SizedBox(width: 10),
-        const Expanded(child: _MetricCard(label: 'VAD ENGINE', value: 'ACTIVE', caption: '16kHz Speex + RoBERTa', icon: Icons.multitrack_audio_rounded, color: Color(0xFF9B84FF))),
+        Expanded(child: _MetricCard(label: 'HIGHEST PRIORITY', value: '$danger', caption: 'Flagged for staff attention', icon: Icons.emergency_rounded, color: const Color(0xFFFF5E72))),
       ],
     );
   }
@@ -3717,7 +3726,10 @@ class _StatusHero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = status.accent;
+    final monitoringLabel = activeDevices == 0
+        ? (totalDevices == 0 ? 'No badges set up' : 'Monitoring unavailable')
+        : (status == DashboardStatus.safe ? 'Badges reporting' : status.label);
+    final c = activeDevices == 0 ? const Color(0xFFFFC45D) : status.accent;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 350),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -3728,24 +3740,24 @@ class _StatusHero extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Container(width: 40, height: 40, decoration: BoxDecoration(shape: BoxShape.circle, color: c.withOpacity(.08), border: Border.all(color: c.withOpacity(.16))), child: Icon(status.icon, color: c, size: 20)),
+          Container(width: 40, height: 40, decoration: BoxDecoration(shape: BoxShape.circle, color: c.withOpacity(.08), border: Border.all(color: c.withOpacity(.16))), child: Icon(activeDevices == 0 ? Icons.sensors_off_rounded : status.icon, color: c, size: 20)),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('SAFETY STATUS', style: TextStyle(color: Colors.white.withOpacity(.35), fontSize: 8, fontWeight: FontWeight.w600, letterSpacing: .9)),
+                Text('MONITORING STATUS', style: TextStyle(color: Colors.white.withOpacity(.65), fontSize: 10, fontWeight: FontWeight.w600, letterSpacing: .6)),
                 const SizedBox(height: 2),
-                Text(status.label, style: TextStyle(color: c, fontSize: 18, fontWeight: FontWeight.w700)),
+                Text(monitoringLabel, style: TextStyle(color: c, fontSize: 18, fontWeight: FontWeight.w700)),
               ],
             ),
           ),
-          _StatusMetric(label: 'PINS ONLINE', value: '$activeDevices/$totalDevices'),
+          _StatusMetric(label: 'BADGES ONLINE', value: '$activeDevices/$totalDevices'),
           const SizedBox(width: 20),
-          _StatusMetric(label: 'EVENTS DETECTED', value: '$incidentCount'),
+          _StatusMetric(label: 'RECORDED EVENTS', value: '$incidentCount'),
           const SizedBox(width: 20),
-          const _StatusMetric(label: 'SPEECH ENGINE', value: '16kHz PCM'),
+
         ],
       ),
     );
@@ -4144,7 +4156,14 @@ Widget _buildThreatTranscript(
 
 class _IncidentRow extends StatefulWidget {
   final Incident incident;
-  const _IncidentRow({super.key, required this.incident});
+  final bool showTranscriptPreview;
+  final VoidCallback? onReview;
+  const _IncidentRow({
+    super.key,
+    required this.incident,
+    this.showTranscriptPreview = false,
+    this.onReview,
+  });
 
   @override
   State<_IncidentRow> createState() => _IncidentRowState();
@@ -4157,6 +4176,18 @@ class _IncidentRowState extends State<_IncidentRow> {
   Widget build(BuildContext context) {
     final incident = widget.incident;
     final level = incident.level;
+    final category = incident.category.trim();
+    final title = switch (category.toLowerCase()) {
+      'physical threat' => 'Possible physical threat',
+      'verbal harassment' => 'Possible verbal harassment',
+      'social intimidation' => 'Possible intimidation',
+      _ => level == IncidentLevel.normal && category.isNotEmpty
+          ? category
+          : 'Flagged for review',
+    };
+    final preview = widget.showTranscriptPreview
+        ? incident.transcript.replaceAll(RegExp(r'\s+'), ' ').trim()
+        : '';
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
@@ -4197,7 +4228,7 @@ class _IncidentRowState extends State<_IncidentRow> {
                         level.label,
                         style: TextStyle(
                           color: level.color,
-                          fontSize: 8.5,
+                          fontSize: 10,
                           fontWeight: FontWeight.w700,
                           letterSpacing: .6,
                         ),
@@ -4205,25 +4236,32 @@ class _IncidentRowState extends State<_IncidentRow> {
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(
-                          incident.category,
+                          title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: Colors.white.withOpacity(.38), fontSize: 8),
+                          style: TextStyle(color: Colors.white.withOpacity(.78), fontSize: 11),
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 3),
-                  _buildThreatTranscript(
-                    incident.transcript,
-                    fontSize: 10.5,
+                  Text(
+                    incident.deviceId.trim().isEmpty
+                        ? 'Badge not identified'
+                        : 'Badge ${incident.deviceId}',
                     maxLines: 1,
-                    baseColor: Colors.white.withOpacity(.78),
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Colors.white.withOpacity(.72), fontSize: 11),
                   ),
-                  const SizedBox(height: 4),
-                  Stage2StatusChip(stage2: incident.stage2, compact: true),
-                  if (incident.stage2.isVerified)
-                    Stage2ContextReasonBox(reason: incident.stage2.contextReason, compact: true),
+                  if (widget.showTranscriptPreview) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      preview.isEmpty ? 'Transcript unavailable' : preview,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Colors.white.withOpacity(.76), fontSize: 12),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -4232,20 +4270,13 @@ class _IncidentRowState extends State<_IncidentRow> {
               crossAxisAlignment: CrossAxisAlignment.end,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text(incident.time, style: TextStyle(color: Colors.white.withOpacity(.34), fontSize: 8)),
-                const SizedBox(height: 4),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: level.color.withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: level.color.withOpacity(0.25), width: 0.8),
+                Text(incident.time, style: TextStyle(color: Colors.white.withOpacity(.68), fontSize: 10)),
+                if (widget.onReview != null)
+                  TextButton(
+                    onPressed: widget.onReview,
+                    style: TextButton.styleFrom(foregroundColor: const Color(0xFF61D9AA)),
+                    child: const Text('Review'),
                   ),
-                  child: Text(
-                    '${incident.score.toStringAsFixed(1)}/10',
-                    style: TextStyle(fontSize: 7.5, fontWeight: FontWeight.w700, color: level.color),
-                  ),
-                ),
               ],
             ),
           ],
@@ -4257,7 +4288,8 @@ class _IncidentRowState extends State<_IncidentRow> {
 
 class _RecentIncidents extends StatelessWidget {
   final List<Incident> incidents;
-  const _RecentIncidents(this.incidents);
+  final ValueChanged<String> onReviewIncident;
+  const _RecentIncidents(this.incidents, {required this.onReviewIncident});
 
   @override
   Widget build(BuildContext context) {
@@ -4266,9 +4298,9 @@ class _RecentIncidents extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(14, 11, 14, 9),
       child: Column(
         children: [
-          const _SectionHeader(title: 'Live Incidents Queue', action: 'Streaming...'),
+          const _SectionHeader(title: 'Recent alerts', action: ''),
           const SizedBox(height: 7),
-          Expanded(child: incidents.isEmpty ? Center(child: Text('Awaiting incoming events...', style: TextStyle(color: Colors.white.withOpacity(0.3), fontSize: 11))) : ListView.separated(padding: EdgeInsets.zero, physics: const ClampingScrollPhysics(), itemCount: incidents.length, separatorBuilder: (_, __) => const SizedBox(height: 5), itemBuilder: (_, index) { return _IncidentRow(incident: incidents[index]); })),
+          Expanded(child: incidents.isEmpty ? Center(child: Text('No alerts to display yet', style: TextStyle(color: Colors.white.withOpacity(0.3), fontSize: 11))) : ListView.separated(padding: EdgeInsets.zero, physics: const ClampingScrollPhysics(), itemCount: incidents.length, separatorBuilder: (_, __) => const SizedBox(height: 5), itemBuilder: (_, index) { final incident = incidents[index]; return _IncidentRow(incident: incident, onReview: () => onReviewIncident(incident.id)); })),
         ],
       ),
     );
@@ -4295,7 +4327,7 @@ class _CompactDeviceList extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Expanded(child: _SectionHeader(title: 'Connected Wearable Pins', action: 'XIAO ESP32S3 Fleet')),
+              const Expanded(child: _SectionHeader(title: 'Wearable badges', action: '')),
               InkWell(
                 onTap: onOpenPinSetup,
                 borderRadius: BorderRadius.circular(6),
@@ -4592,7 +4624,7 @@ class _DevicesPageState extends State<_DevicesPage> {
                   OutlinedButton.icon(
                     onPressed: widget.onOpenPinSetup,
                     icon: const Icon(Icons.add_rounded, size: 14, color: Color(0xFF55E2C0)),
-                    label: const Text('Pair / Configure Pin', style: TextStyle(fontSize: 10.5, color: Color(0xFF55E2C0), fontWeight: FontWeight.w600)),
+                    label: const Text('Add or set up a badge', style: TextStyle(fontSize: 10.5, color: Color(0xFF55E2C0), fontWeight: FontWeight.w600)),
                     style: OutlinedButton.styleFrom(
                       side: BorderSide(color: const Color(0xFF109C6D).withOpacity(0.4)),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
@@ -5303,7 +5335,7 @@ class _DeviceCard extends StatelessWidget {
             child: OutlinedButton.icon(
               onPressed: () => onConfigureWifi(device),
               icon: const Icon(Icons.wifi_password_rounded, size: 12, color: Color(0xFF55E2C0)),
-              label: Text('Change Wi-Fi Checkpoint (${device.id})', style: const TextStyle(fontSize: 8.5, color: Color(0xFF55E2C0), fontWeight: FontWeight.w700)),
+              label: Text('Change Wi-Fi settings', style: const TextStyle(fontSize: 8.5, color: Color(0xFF55E2C0), fontWeight: FontWeight.w700)),
               style: OutlinedButton.styleFrom(
                 side: BorderSide(color: const Color(0xFF109C6D).withOpacity(0.35)),
                 backgroundColor: const Color(0xFF109C6D).withOpacity(0.08),
@@ -5320,7 +5352,8 @@ class _DeviceCard extends StatelessWidget {
 
 class _IncidentsPage extends StatefulWidget {
   final List<Incident> incidents;
-  const _IncidentsPage({required this.incidents});
+  final String? initialIncidentId;
+  const _IncidentsPage({super.key, required this.incidents, this.initialIncidentId});
 
   @override
   State<_IncidentsPage> createState() => _IncidentsPageState();
@@ -5331,6 +5364,12 @@ class _IncidentsPageState extends State<_IncidentsPage> {
   String? _selectedId;
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedId = widget.initialIncidentId;
+  }
 
   @override
   void dispose() {
@@ -5372,7 +5411,7 @@ class _IncidentsPageState extends State<_IncidentsPage> {
                   onChanged: (val) => setState(() => _searchQuery = val),
                   style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w400),
                   decoration: InputDecoration(
-                    hintText: 'Search transcripts, incident IDs, categories, or smart pins...',
+                    hintText: 'Search by badge, report ID, or words in the transcript',
                     hintStyle: TextStyle(fontSize: 11, color: Colors.white.withOpacity(0.28), fontWeight: FontWeight.w400),
                     prefixIcon: const Icon(Icons.search_rounded, size: 15, color: Colors.white38),
                     suffixIcon: _searchQuery.isNotEmpty
@@ -5432,7 +5471,8 @@ class _IncidentsPageState extends State<_IncidentsPage> {
             const Spacer(),
             Text('${filtered.length} incidents', style: const TextStyle(color: Colors.white70, fontSize: 11)),
             const SizedBox(width: 8),
-            TextButton.icon(
+            OutlinedButton.icon(
+              style: incidentReviewActionStyle(emphasized: true),
               onPressed: () => showTrainingFeedback(context),
               icon: const Icon(Icons.add_rounded, size: 16),
               label: const Text('Add training word'),
@@ -5465,7 +5505,7 @@ class _IncidentsPageState extends State<_IncidentsPage> {
                                   borderRadius: BorderRadius.circular(13),
                                   border: isSel ? Border.all(color: item.level.color.withOpacity(0.4), width: 1.2) : null,
                                 ),
-                                child: _IncidentRow(incident: item),
+                                child: _IncidentRow(incident: item, showTranscriptPreview: true),
                               ),
                             );
                           },
@@ -5651,7 +5691,7 @@ class _IncidentDetailCardState extends State<_IncidentDetailCard> {
         children: [
           Icon(Icons.videocam_rounded, size: 32, color: const Color(0xFFFF4D67).withOpacity(0.7)),
           const SizedBox(height: 5),
-          const Text('OV3660 DANGER SNAPSHOT CAPTURED', style: TextStyle(color: Colors.white70, fontSize: 9.5, fontWeight: FontWeight.w600)),
+          const Text('Camera snapshot', style: TextStyle(color: Colors.white70, fontSize: 9.5, fontWeight: FontWeight.w600)),
           const SizedBox(height: 2),
           Text('Waiting for image sync...', style: TextStyle(color: Colors.white.withOpacity(0.3), fontSize: 7.5)),
         ],
@@ -5690,11 +5730,11 @@ class _IncidentDetailCardState extends State<_IncidentDetailCard> {
             ),
             const SizedBox(height: 14),
             _DetailLine(label: 'CATEGORY', value: incident.category),
-            _DetailLine(label: 'THREAT SCORE', value: '${incident.score.toStringAsFixed(1)} / 10.0'),
-            _DetailLine(label: 'EVIDENCE TYPE', value: '${incident.audio ? 'AUDIO (16kHz PCM)' : 'NO AUDIO'}${incident.video ? ' + OV3660 CAMERA SNAPSHOT' : ' (CAMERA STANDBY)'}'),
+            _DetailLine(label: 'AI SCORE', value: '${incident.score.toStringAsFixed(1)} / 10.0'),
+            _DetailLine(label: 'EVIDENCE TYPE', value: '${incident.audio ? 'Audio recording' : 'NO AUDIO'}${incident.video ? ' + Camera snapshot' : ' · No camera snapshot'}'),
             const Divider(height: 22, color: Colors.white10),
 
-            const Text('Speech transcript', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+            const Text('Transcript for staff review', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
             Container(
               width: double.infinity,
@@ -5729,6 +5769,7 @@ class _IncidentDetailCardState extends State<_IncidentDetailCard> {
               runSpacing: 4,
               children: [
                 OutlinedButton.icon(
+                  style: incidentReviewActionStyle(),
                   icon: const Icon(Icons.drive_file_rename_outline, size: 16),
                   label: const Text('Mark training word'),
                   onPressed: () => showTrainingFeedback(
@@ -5739,8 +5780,9 @@ class _IncidentDetailCardState extends State<_IncidentDetailCard> {
                 ),
                 if (incident.audio || incident.snapshotFile != null)
                   OutlinedButton.icon(
+                    style: incidentReviewActionStyle(),
                     icon: const Icon(Icons.lock_outline, size: 16),
-                    label: const Text('Investigation access'),
+                    label: const Text('Request original evidence'),
                     onPressed: () async {
                       await _audioPlayer.stop();
                       if (!context.mounted) return;
@@ -6043,11 +6085,18 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // =========================================================================
+          _SettingsSectionHeader(
+            icon: Icons.wifi_rounded,
+            title: 'Wi-Fi & remote access',
+            detail: 'Save a network, send it to badges, or manage off-campus access.',
+          ),
+          const SizedBox(height: 10),
+
           // 1. SAVED WI-FI NETWORKS
           // =========================================================================
           _ConfigCard(
-            title: 'SAVED WI-FI NETWORKS',
-            subtitle: 'Saved Wi-Fi networks so your pins can connect automatically. Send to all pins or pick one device.',
+            title: 'Saved Wi-Fi networks',
+            subtitle: 'Save a network here, then send it to one badge or all badges when you are ready.',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -6055,13 +6104,13 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      '${widget.checkpoints.length} Saved Wi-Fi Network(s)',
+                      '${widget.checkpoints.length} saved',
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF55E2C0)),
                     ),
                     ElevatedButton.icon(
                       onPressed: widget.onAddCheckpoint,
                       icon: const Icon(Icons.add_location_alt_rounded, size: 14),
-                      label: const Text('+ Add Wi-Fi', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700)),
+                      label: const Text('Add Wi-Fi network', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700)),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF109C6D),
                         foregroundColor: Colors.white,
@@ -6097,112 +6146,32 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                     ),
                   )
                 else
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 12,
-                    children: widget.checkpoints.map((chk) {
-                      final isSelected = _selectedCheckpointId == chk.id;
-                      return Container(
-                        width: 320,
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: isSelected ? const Color(0xFF109C6D).withOpacity(0.12) : Colors.white.withOpacity(0.025),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: isSelected ? const Color(0xFF109C6D).withOpacity(0.45) : Colors.white.withOpacity(0.06),
-                            width: isSelected ? 1.5 : 1.0,
+                  Container(
+                    clipBehavior: Clip.antiAlias,
+                    decoration: BoxDecoration(
+                      color: const Color(0x20109C6D),
+                      border: Border.all(color: Colors.white.withOpacity(.09)),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(
+                      children: [
+                        for (final (index, chk) in widget.checkpoints.indexed) ...[
+                          if (index > 0)
+                            const Divider(height: 1, thickness: 1, color: Colors.white12),
+                          _SavedWifiRow(
+                            key: ValueKey(chk.id),
+                            checkpoint: chk,
+                            selected: _selectedCheckpointId == chk.id,
+                            onEdit: () => widget.onEditCheckpoint(chk),
+                            onDelete: () => widget.onDeleteCheckpoint(chk.id),
+                            onSend: () {
+                              setState(() => _selectedCheckpointId = chk.id);
+                              _triggerDeploy();
+                            },
                           ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.all(6),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF55E2C0).withOpacity(0.12),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: const Icon(Icons.wifi_tethering_rounded, size: 16, color: Color(0xFF55E2C0)),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        chk.name,
-                                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      Text(
-                                        'SSID: ${chk.ssid}',
-                                        style: TextStyle(fontSize: 9.5, color: Colors.white.withOpacity(0.5)),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                if (chk.isDefault)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFF109C6D).withOpacity(0.20),
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(color: const Color(0xFF109C6D).withOpacity(0.35)),
-                                    ),
-                                    child: const Text('DEFAULT', style: TextStyle(fontSize: 7.5, fontWeight: FontWeight.w700, color: Color(0xFF55E2C0))),
-                                  ),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                Icon(Icons.dns_rounded, size: 11, color: Colors.white.withOpacity(0.35)),
-                                const SizedBox(width: 4),
-                                Text('${chk.serverIp}:${chk.serverPort}', style: TextStyle(fontSize: 8.5, color: Colors.white.withOpacity(0.4))),
-                                const Spacer(),
-                                if (chk.lastDeployed != null)
-                                  Text('Deployed: ${chk.lastDeployed}', style: TextStyle(fontSize: 7.5, color: Colors.white.withOpacity(0.3))),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                OutlinedButton.icon(
-                                  onPressed: () {
-                                    setState(() => _selectedCheckpointId = chk.id);
-                                    _triggerDeploy();
-                                  },
-                                  icon: const Icon(Icons.send_rounded, size: 11, color: Color(0xFF55E2C0)),
-                                  label: const Text('Deploy', style: TextStyle(fontSize: 9, color: Color(0xFF55E2C0))),
-                                  style: OutlinedButton.styleFrom(
-                                    side: BorderSide(color: const Color(0xFF109C6D).withOpacity(0.3)),
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                    visualDensity: VisualDensity.compact,
-                                  ),
-                                ),
-                                const Spacer(),
-                                IconButton(
-                                  icon: const Icon(Icons.edit_rounded, size: 14),
-                                  color: Colors.white60,
-                                  tooltip: 'Edit Wi-Fi',
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: () => widget.onEditCheckpoint(chk),
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.delete_outline_rounded, size: 14),
-                                  color: Colors.white38,
-                                  tooltip: 'Delete Wi-Fi',
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: () => widget.onDeleteCheckpoint(chk.id),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      );
-                    }).toList(),
+                        ],
+                      ],
+                    ),
                   ),
                 const SizedBox(height: 16),
                 Divider(color: Colors.white.withOpacity(0.06), height: 1),
@@ -6224,12 +6193,12 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                           const Icon(Icons.hub_rounded, size: 16, color: Color(0xFF7F6CFF)),
                           const SizedBox(width: 8),
                           const Text(
-                            'DEPLOY CHECKPOINT TO PINS',
+                            'Send Wi-Fi settings',
                             style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.8),
                           ),
                           const Spacer(),
                           Text(
-                            'Modify one pin or the whole fleet',
+                            'Choose the badge and network before sending',
                             style: TextStyle(fontSize: 8.5, color: Colors.white.withOpacity(0.4)),
                           ),
                         ],
@@ -6246,7 +6215,7 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('Target Pins', style: TextStyle(fontSize: 8.5, color: Colors.white.withOpacity(0.4))),
+                                Text('1. Send to', style: TextStyle(fontSize: 8.5, color: Colors.white.withOpacity(0.4))),
                                 const SizedBox(height: 4),
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -6268,7 +6237,7 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                                             children: [
                                               Icon(Icons.all_inclusive_rounded, size: 14, color: Color(0xFF55E2C0)),
                                               SizedBox(width: 6),
-                                              Text('All Fleet Pins (Broadcast)'),
+                                              Text('All badges'),
                                             ],
                                           ),
                                         ),
@@ -6299,7 +6268,7 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('Select Checkpoint', style: TextStyle(fontSize: 8.5, color: Colors.white.withOpacity(0.4))),
+                                Text('2. Choose a saved network', style: TextStyle(fontSize: 8.5, color: Colors.white.withOpacity(0.4))),
                                 const SizedBox(height: 4),
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -6334,18 +6303,18 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('Delivery Channel', style: TextStyle(fontSize: 8.5, color: Colors.white.withOpacity(0.4))),
+                                Text('3. Send using', style: TextStyle(fontSize: 8.5, color: Colors.white.withOpacity(0.4))),
                                 const SizedBox(height: 4),
                                 Row(
                                   children: [
                                     _BatchChoiceChip(
-                                      label: 'Wi-Fi OTA',
+                                      label: 'Wi-Fi',
                                       selected: _deployMethod == 'wifi',
                                       onTap: () => setState(() => _deployMethod = 'wifi'),
                                     ),
                                     const SizedBox(width: 8),
                                     _BatchChoiceChip(
-                                      label: 'USB Cable',
+                                      label: 'USB cable',
                                       selected: _deployMethod == 'usb',
                                       onTap: () {
                                         setState(() => _deployMethod = 'usb');
@@ -6365,7 +6334,7 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text('USB COM Port', style: TextStyle(fontSize: 8.5, color: Colors.white.withOpacity(0.4))),
+                                  Text('USB port', style: TextStyle(fontSize: 8.5, color: Colors.white.withOpacity(0.4))),
                                   const SizedBox(height: 4),
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -6403,7 +6372,7 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                                   ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                                   : const Icon(Icons.rocket_launch_rounded, size: 15),
                               label: Text(
-                                _selectedTarget == 'ALL' ? 'Deploy Checkpoint to All Pins' : 'Deploy to $_selectedTarget',
+                                _selectedTarget == 'ALL' ? 'Send Wi-Fi settings to all badges' : 'Send to $_selectedTarget',
                                 style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
                               ),
                               style: ElevatedButton.styleFrom(
@@ -6426,25 +6395,86 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
           const SizedBox(height: 14),
 
           // =========================================================================
+          // 5. CLOUDFLARE GLOBAL TUNNEL & EXTERNAL ROUTING
+          // =========================================================================
+          _ConfigCard(
+            title: 'Remote connection',
+            subtitle: 'Manage the address used by approved devices connecting from outside the local network.',
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF55E2C0).withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: const Color(0xFF55E2C0).withOpacity(0.3)),
+                            ),
+                            child: Text(widget.cloudTunnelUrl?.trim().isNotEmpty == true ? 'Remote address available' : 'No remote address', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF55E2C0))),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      SelectableText(
+                        widget.cloudTunnelUrl ?? 'Open Manage remote connection for the live status.',
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Colors.white, fontFamily: 'monospace'),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'An available address does not confirm that a badge is online.',
+                        style: TextStyle(fontSize: 9.5, color: Colors.white.withOpacity(0.5)),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 16),
+                ElevatedButton.icon(
+                  onPressed: widget.onOpenTunnelDialog,
+                  icon: const Icon(Icons.cloud_rounded, size: 15),
+                  label: const Text('Manage remote connection', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF109C6D),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+          _SettingsSectionHeader(
+            icon: Icons.mic_none_rounded,
+            title: 'Recording & battery',
+            detail: 'Choose how much speech context to include and when the badge saves power.',
+          ),
+          const SizedBox(height: 10),
+
           // 2. HARDWARE BUFFER & TIMEOUT CONTROLS
           // =========================================================================
           Row(
             children: [
               Expanded(
                 child: _ConfigCard(
-                  title: 'PRE-TRIGGER AUDIO BUFFER DURATION',
-                  subtitle: 'Seconds of audio held in continuous circular PSRAM buffer before speech arming',
+                  title: 'Audio before speech starts',
+                  subtitle: 'How far back the badge can include audio when speech starts. A longer setting keeps more lead-in and uses more memory.',
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('${widget.bufferDuration} Seconds Pre-roll', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Color(0xFF55E2C0))),
+                          Text('${widget.bufferDuration} seconds before speech', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Color(0xFF55E2C0))),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                             decoration: BoxDecoration(color: Colors.white.withOpacity(0.04), borderRadius: BorderRadius.circular(6)),
-                            child: Text('${psramBytes ~/ 1024} KB in 8MB PSRAM', style: TextStyle(fontSize: 8.5, color: Colors.white.withOpacity(0.4))),
+                            child: Text('${psramBytes ~/ 1024} KB of badge memory', style: TextStyle(fontSize: 8.5, color: Colors.white.withOpacity(0.4))),
                           ),
                         ],
                       ),
@@ -6467,9 +6497,9 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('2s (Low Memory)', style: TextStyle(fontSize: 8, color: Colors.white.withOpacity(0.3))),
-                          Text('4s (Balanced)', style: TextStyle(fontSize: 8, color: Colors.white.withOpacity(0.3))),
-                          Text('8s (Max Context)', style: TextStyle(fontSize: 8, color: Colors.white.withOpacity(0.3))),
+                          Text('2 s', style: TextStyle(fontSize: 8, color: Colors.white.withOpacity(0.3))),
+                          Text('4 s default', style: TextStyle(fontSize: 8, color: Colors.white.withOpacity(0.3))),
+                          Text('8 s', style: TextStyle(fontSize: 8, color: Colors.white.withOpacity(0.3))),
                         ],
                       ),
                     ],
@@ -6479,19 +6509,19 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
               const SizedBox(width: 12),
               Expanded(
                 child: _ConfigCard(
-                  title: 'SILENCE TIMEOUT (MODEM SLEEP)',
-                  subtitle: 'Silence duration required before pin terminates Wi-Fi and sleeps',
+                  title: 'Quiet time before power saving',
+                  subtitle: 'How long the badge waits during silence before saving power. A shorter wait may save battery sooner.',
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('${widget.silenceTimeout} Seconds Window', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Color(0xFF7F6CFF))),
+                          Text('${widget.silenceTimeout} seconds of silence', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Color(0xFF7F6CFF))),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                             decoration: BoxDecoration(color: Colors.white.withOpacity(0.04), borderRadius: BorderRadius.circular(6)),
-                            child: Text('Extends 200mAh Life', style: TextStyle(fontSize: 8.5, color: Colors.white.withOpacity(0.4))),
+                            child: Text('Power saving', style: TextStyle(fontSize: 8.5, color: Colors.white.withOpacity(0.4))),
                           ),
                         ],
                       ),
@@ -6514,9 +6544,9 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('4s (Aggressive Sleep)', style: TextStyle(fontSize: 8, color: Colors.white.withOpacity(0.3))),
-                          Text('10s (Recommended)', style: TextStyle(fontSize: 8, color: Colors.white.withOpacity(0.3))),
-                          Text('20s (Extended)', style: TextStyle(fontSize: 8, color: Colors.white.withOpacity(0.3))),
+                          Text('4 s', style: TextStyle(fontSize: 8, color: Colors.white.withOpacity(0.3))),
+                          Text('10 s default', style: TextStyle(fontSize: 8, color: Colors.white.withOpacity(0.3))),
+                          Text('20 s', style: TextStyle(fontSize: 8, color: Colors.white.withOpacity(0.3))),
                         ],
                       ),
                     ],
@@ -6534,8 +6564,8 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
             children: [
               Expanded(
                 child: _ConfigCard(
-                  title: 'MAX AUDIO STREAM DURATION',
-                  subtitle: 'Maximum continuous speech capture before automatic AI analysis',
+                  title: 'Speech clip length',
+                  subtitle: 'Choose whether speech ends the clip naturally or SecureLink reviews shorter clips during continuous speech.',
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -6544,7 +6574,7 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                         children: [
                           Text(
                             widget.maxStreamDuration == 0
-                                ? 'Default (No Limit)'
+                                ? 'Follow speech'
                                 : '${widget.maxStreamDuration} Seconds',
                             style: const TextStyle(
                               fontSize: 16,
@@ -6559,7 +6589,7 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
-                              widget.maxStreamDuration == 0 ? 'Continuous VAD' : 'Fixed Cap',
+                              widget.maxStreamDuration == 0 ? 'No custom limit' : 'Time limit',
                               style: TextStyle(fontSize: 8.5, color: Colors.white.withOpacity(0.4)),
                             ),
                           ),
@@ -6571,7 +6601,7 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                         runSpacing: 8,
                         children: [0, 5, 6, 7, 8, 9, 10, 11, 12].map((sec) {
                           return _BatchChoiceChip(
-                            label: sec == 0 ? 'Default (No Limit)' : '${sec}s',
+                            label: sec == 0 ? 'Follow speech' : '${sec}s',
                             selected: widget.maxStreamDuration == sec,
                             onTap: () => widget.onMaxStreamDurationChanged(sec),
                           );
@@ -6579,7 +6609,7 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                       ),
                       const SizedBox(height: 10),
                       Text(
-                        'Default streams continuously while speech is detected; selecting 5s–12s caps capture at that duration and immediately analyzes the speech.',
+                        'Choose Follow speech to let speech detection end the clip. A time limit sends the clip for review when that limit is reached. This setting is sent to the server as soon as you select it.',
                         style: TextStyle(fontSize: 8.5, color: Colors.white.withOpacity(0.4)),
                       ),
                     ],
@@ -6591,33 +6621,40 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
           const SizedBox(height: 12),
 
           // =========================================================================
+          _SettingsSectionHeader(
+            icon: Icons.tune_rounded,
+            title: 'Advanced & recovery',
+            detail: 'Change audio delivery timing or reset a badge that needs a new Wi-Fi setup.',
+          ),
+          const SizedBox(height: 10),
+
           // 3. WI-FI RF PACKET BATCHING
           // =========================================================================
           Row(
             children: [
               Expanded(
                 child: _ConfigCard(
-                  title: 'WI-FI RF PACKET BATCHING',
-                  subtitle: 'Audio frame aggregation interval before Wi-Fi transmission',
+                  title: 'How often badges send audio',
+                  subtitle: 'Choose how often a badge sends chunks of speech over Wi-Fi. A longer interval sends fewer updates but can add a little delay.',
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         children: [
                           _BatchChoiceChip(
-                            label: '50ms (20 pkts/s)',
+                            label: '50 ms',
                             selected: widget.wifiBatchMs == 50,
                             onTap: () => widget.onWifiBatchChanged(50),
                           ),
                           const SizedBox(width: 8),
                           _BatchChoiceChip(
-                            label: '100ms (10 pkts/s)',
+                            label: '100 ms',
                             selected: widget.wifiBatchMs == 100,
                             onTap: () => widget.onWifiBatchChanged(100),
                           ),
                           const SizedBox(width: 8),
                           _BatchChoiceChip(
-                            label: '200ms (5 pkts/s)',
+                            label: '200 ms',
                             selected: widget.wifiBatchMs == 200,
                             onTap: () => widget.onWifiBatchChanged(200),
                           ),
@@ -6625,7 +6662,7 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                       ),
                       const SizedBox(height: 10),
                       Text(
-                        '100ms cuts radio RF wakeups by 80% compared to unbatched 20ms streaming.',
+                        'Use 100 ms unless you are testing connection or battery performance.',
                         style: TextStyle(fontSize: 8.5, color: Colors.white.withOpacity(0.4)),
                       ),
                     ],
@@ -6637,16 +6674,37 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
           const SizedBox(height: 12),
 
           // =========================================================================
+          const SizedBox(height: 18),
+          SizedBox(
+            width: 260,
+            child: ElevatedButton.icon(
+              onPressed: widget.onSave,
+              icon: const Icon(Icons.cloud_upload_rounded, size: 16),
+              label: const Text('Send audio settings to badges', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF7F6CFF),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Use this button to send changes to audio before speech, quiet time, and Wi-Fi audio timing.',
+            style: TextStyle(color: Colors.white70, fontSize: 12),
+          ),
+          const SizedBox(height: 18),
           // 4. PIN WI-FI RESET & FLEET SAVE
           // =========================================================================
           _ConfigCard(
-            title: 'PIN WI-FI RESET & PORTAL LAUNCH',
-            subtitle: 'Remotely instruct smart pins to clear stored Wi-Fi and enter setup hotspot',
+            title: 'Reset badge Wi-Fi',
+            subtitle: 'Use this when a badge needs to be set up on a different network.',
             child: Row(
               children: [
                 Expanded(
                   child: Text(
-                    'Need to manually configure the pin via phone? Tap "Forget Wi-Fi" to clear stored credentials and switch the pin into its setup portal ("SecureLink-Setup") without pressing hardware buttons.',
+                    'This removes the saved Wi-Fi settings from connected badges. Reconnect using the SecureLink-Setup network before normal monitoring can resume.',
                     style: TextStyle(fontSize: 9.5, color: Colors.white.withOpacity(0.5)),
                   ),
                 ),
@@ -6654,7 +6712,7 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
                 OutlinedButton.icon(
                   onPressed: widget.onForgetWifi,
                   icon: const Icon(Icons.wifi_password_rounded, size: 15, color: Color(0xFFFCA5A5)),
-                  label: const Text('Forget Wi-Fi & Launch Portal', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Color(0xFFFCA5A5))),
+                  label: const Text('Forget Wi-Fi and open setup', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Color(0xFFFCA5A5))),
                   style: OutlinedButton.styleFrom(
                     side: BorderSide(color: const Color(0xFFEF4444).withOpacity(0.4)),
                     backgroundColor: const Color(0xFFEF4444).withOpacity(0.12),
@@ -6668,75 +6726,6 @@ class _ConfigurationPageState extends State<_ConfigurationPage> {
           const SizedBox(height: 12),
 
           // =========================================================================
-          // 5. CLOUDFLARE GLOBAL TUNNEL & EXTERNAL ROUTING
-          // =========================================================================
-          _ConfigCard(
-            title: 'CLOUDFLARE GLOBAL TUNNEL (EXTERNAL & CELLULAR ROUTING)',
-            subtitle: 'Bypasses campus AP client isolation by tunneling port 8080 over global WSS/HTTPS',
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF55E2C0).withOpacity(0.12),
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(color: const Color(0xFF55E2C0).withOpacity(0.3)),
-                            ),
-                            child: const Text('STATUS: ACTIVE & ROUTED', style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.w700, color: Color(0xFF55E2C0))),
-                          ),
-                          const SizedBox(width: 8),
-                          Text('WSS / TLS Port 443 → Local 8080', style: TextStyle(fontSize: 9.5, color: Colors.white.withOpacity(0.6))),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      SelectableText(
-                        widget.cloudTunnelUrl ?? 'Tunnel Offline (Start tunnel via Manage button)',
-                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Colors.white, fontFamily: 'monospace'),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Mobile companions and wearable pins connect over cellular or outside Wi-Fi via this URL.',
-                        style: TextStyle(fontSize: 9.5, color: Colors.white.withOpacity(0.5)),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 16),
-                ElevatedButton.icon(
-                  onPressed: widget.onOpenTunnelDialog,
-                  icon: const Icon(Icons.cloud_rounded, size: 15),
-                  label: const Text('Manage Global Tunnel', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700)),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF109C6D),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 18),
-          SizedBox(
-            width: 260,
-            child: ElevatedButton.icon(
-              onPressed: widget.onSave,
-              icon: const Icon(Icons.cloud_upload_rounded, size: 16),
-              label: const Text('Deploy Fleet Audio Policies', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF7F6CFF),
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-            ),
-          ),
         ],
       ),
     );
@@ -7223,6 +7212,160 @@ class _AssignPinCheckpointDialogState extends State<_AssignPinCheckpointDialog> 
   }
 }
 
+class _SavedWifiRow extends StatelessWidget {
+  const _SavedWifiRow({
+    super.key,
+    required this.checkpoint,
+    required this.selected,
+    required this.onEdit,
+    required this.onDelete,
+    required this.onSend,
+  });
+
+  final WifiCheckpoint checkpoint;
+  final bool selected;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+  final VoidCallback onSend;
+
+  @override
+  Widget build(BuildContext context) {
+    const mint = Color(0xFF61D9AA);
+    final address = '${checkpoint.serverIp}:${checkpoint.serverPort}';
+    final details = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _field('Wi-Fi: ${checkpoint.ssid}'),
+        _field('Server: $address'),
+      ],
+    );
+
+    return Container(
+      color: selected ? const Color(0x20109C6D) : Colors.transparent,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= 620;
+          final name = Row(
+            children: [
+              Flexible(
+                child: Tooltip(
+                  message: checkpoint.lastDeployed == null
+                      ? checkpoint.name
+                      : '${checkpoint.name}\nLast sent: ${checkpoint.lastDeployed}',
+                  child: Text(
+                    checkpoint.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+              if (checkpoint.isDefault) ...[
+                const SizedBox(width: 8),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: const Color(0x25109C6D),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    child: Text('Default', style: TextStyle(color: mint, fontSize: 10)),
+                  ),
+                ),
+              ],
+            ],
+          );
+          return Row(
+            children: [
+              const Icon(Icons.wifi_rounded, size: 17, color: mint),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 4,
+                child: wide
+                    ? name
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [name, const SizedBox(height: 3), details],
+                      ),
+              ),
+              if (wide) ...[
+                const SizedBox(width: 12),
+                Expanded(flex: 3, child: _field('Wi-Fi: ${checkpoint.ssid}')),
+                const SizedBox(width: 12),
+                Expanded(flex: 4, child: _field('Server: $address')),
+              ],
+              IconButton(
+                onPressed: onEdit,
+                tooltip: 'Edit Wi-Fi network',
+                icon: const Icon(Icons.edit_outlined, size: 17),
+                color: Colors.white70,
+              ),
+              PopupMenuButton<String>(
+                tooltip: 'Network actions',
+                icon: const Icon(Icons.more_horiz_rounded, size: 19, color: Colors.white70),
+                color: const Color(0xFF132E26),
+                onSelected: (action) {
+                  if (action == 'send') onSend();
+                  if (action == 'delete') onDelete();
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'send', child: Text('Send using current options')),
+                  PopupMenuItem(value: 'delete', child: Text('Delete saved network')),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _field(String value) => Tooltip(
+    message: value,
+    child: Text(
+      value,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(color: Colors.white70, fontSize: 12),
+    ),
+  );
+}
+
+class _SettingsSectionHeader extends StatelessWidget {
+  const _SettingsSectionHeader({
+    required this.icon,
+    required this.title,
+    required this.detail,
+  });
+
+  final IconData icon;
+  final String title;
+  final String detail;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, color: const Color(0xFF61D9AA), size: 22),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 3),
+              Text(detail, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _ConfigCard extends StatelessWidget {
   final String title;
   final String subtitle;
@@ -7238,9 +7381,9 @@ class _ConfigCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.w700, color: Colors.white.withOpacity(0.35), letterSpacing: 0.9)),
+          Text(title, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Colors.white.withOpacity(0.94))),
           const SizedBox(height: 2),
-          Text(subtitle, style: TextStyle(fontSize: 9.5, color: Colors.white.withOpacity(0.55))),
+          Text(subtitle, style: TextStyle(fontSize: 12, height: 1.4, color: Colors.white.withOpacity(0.74))),
           const SizedBox(height: 12),
           child,
         ],
@@ -7313,7 +7456,7 @@ class _AnalyticsPage extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Tagalog NLP Severity Distribution', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
+                    const Text('Events by priority', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
                     const SizedBox(height: 4),
                     Text('Categorized by fine-tuned jcblaise/roberta-tagalog-base model', style: TextStyle(fontSize: 9.5, color: Colors.white.withOpacity(0.35))),
                     const SizedBox(height: 16),
@@ -7334,7 +7477,7 @@ class _AnalyticsPage extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('System Architecture Diagnostics', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
+                    Text('Technical details', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
                     SizedBox(height: 4),
                     Text('XIAO ESP32S3 + Server Infrastructure', style: TextStyle(fontSize: 9.5, color: Colors.white30)),
                     SizedBox(height: 16),

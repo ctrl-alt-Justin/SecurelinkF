@@ -111,7 +111,7 @@ void main() {
     // Tab 1 (Monitor) — top bar, Hero card, 3-col readiness row, max-1 spotlight, floating bottom nav
     expect(tester.takeException(), isNull);
     expect(find.text('SecureLink'), findsOneWidget);
-    expect(find.text('LAN LIVE'), findsOneWidget);
+    expect(find.text('Dashboard connected'), findsOneWidget);
     expect(find.text('PIN-F360 • WI-FI LAN'), findsOneWidget);
     expect(find.text('16kHz PDM • SPEEX VAD • OV3660 STANDBY'), findsOneWidget);
     expect(find.text('LISTENING'), findsOneWidget);
@@ -124,12 +124,12 @@ void main() {
     expect(find.text('Central Server'), findsOneWidget);
     expect(find.text('Local LittleFS'), findsOneWidget);
     expect(find.text('OV3660 Camera'), findsOneWidget);
-    expect(find.text('Monitor'), findsOneWidget);
-    expect(find.text('Incidents'), findsOneWidget);
-    expect(find.text('Network'), findsOneWidget);
+    expect(find.text('Home'), findsOneWidget);
+    expect(find.text('Alerts'), findsOneWidget);
+    expect(find.text('Setup'), findsOneWidget);
 
     // Latest Incident Spotlight caps Monitor tab to max 1 card
-    expect(find.text('LATEST CAPTURE'), findsOneWidget);
+    expect(find.text('Latest alert'), findsOneWidget);
     expect(find.text('View All (3) →'), findsOneWidget);
     expect(find.text('Physical Threat'), findsOneWidget);
     expect(find.text('Verbal Harassment'), findsNothing);
@@ -147,7 +147,7 @@ void main() {
     await tester.tap(find.text('View All (3) →'));
     await pumpTransition(tester);
     expect(tester.takeException(), isNull);
-    expect(find.text('INCIDENT FEED'), findsOneWidget);
+    expect(find.text('Alert history'), findsOneWidget);
     expect(find.text('Physical Threat'), findsOneWidget);
     expect(find.text('Verbal Harassment'), findsOneWidget);
     expect(find.text('Ambiguous Context (Needs Review)'), findsOneWidget);
@@ -165,13 +165,13 @@ void main() {
     await pumpTransition(tester);
 
     // Open Incident Dossier slide-up sheet from Tab 2
-    await tester.ensureVisible(find.text('Inspect Dossier →').first);
-    await tester.tap(find.text('Inspect Dossier →').first);
+    await tester.ensureVisible(find.textContaining('View alert').first);
+    await tester.tap(find.textContaining('View alert').first);
     await pumpTransition(tester);
     expect(find.text('EVT-662014'), findsOneWidget);
-    expect(find.text('FORENSIC TRANSCRIPT'), findsOneWidget);
+    expect(find.text('Transcript'), findsOneWidget);
     expect(find.text('16kHz PCM • SPEEX VAD'), findsOneWidget);
-    expect(find.text('Export Incident Dossier'), findsOneWidget);
+    expect(find.text('Export incident report'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     // Close Dossier Sheet
@@ -182,23 +182,25 @@ void main() {
     await tester.tap(find.byIcon(Icons.settings_outlined));
     await pumpTransition(tester);
     expect(tester.takeException(), isNull);
-    expect(find.text('Paste URL'), findsOneWidget);
-    expect(find.text('Connect & Save'), findsOneWidget);
-    expect(find.text('Scan for Nearby Pin (Bluetooth)'), findsOneWidget);
-    expect(find.text('Wi-Fi SSID'), findsOneWidget);
+    expect(find.text('Set up SecureLink'), findsOneWidget);
+    expect(find.text('Scan dashboard QR code'), findsOneWidget);
+    expect(find.text('OR CONNECT MANUALLY'), findsOneWidget);
+    expect(find.text('Find nearby badge'), findsOneWidget);
+    expect(find.text('Wi-Fi network name'), findsOneWidget);
     expect(find.text('Wi-Fi Password'), findsOneWidget);
-    expect(find.text('Server Host'), findsOneWidget);
-    expect(find.text('Deploy Wi-Fi to Pin'), findsOneWidget);
-    expect(find.text('Reset Pin Wi-Fi'), findsOneWidget);
+    expect(find.text('Dashboard address'), findsOneWidget);
+    expect(find.text('Send Wi-Fi settings'), findsOneWidget);
+    expect(find.text('Advanced & recovery'), findsOneWidget);
+    expect(find.text('Reset badge Wi-Fi'), findsNothing);
 
     // Return to Tab 1 (Monitor) via bottom nav, then jump via Switch Pin Wi-Fi
-    await tester.tap(find.text('Monitor'));
+    await tester.tap(find.text('Home'));
     await pumpTransition(tester);
-    expect(find.text('LATEST CAPTURE'), findsOneWidget);
+    expect(find.text('Latest alert'), findsOneWidget);
     await tester.tap(find.text('Switch Pin Wi-Fi'));
     await pumpTransition(tester);
-    expect(find.text('Scan for Nearby Pin (Bluetooth)'), findsOneWidget);
-    expect(find.text('Deploy Wi-Fi to Pin'), findsOneWidget);
+    expect(find.text('Find nearby badge'), findsOneWidget);
+    expect(find.text('Send Wi-Fi settings'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -216,22 +218,22 @@ void main() {
     // Offline server state must be coherent (OFFLINE BUFFERING, never LISTENING)
     expect(tester.takeException(), isNull);
     expect(find.text('OFFLINE'), findsWidgets);
-    expect(find.text('OFFLINE BUFFERING'), findsOneWidget);
+    expect(find.text('DASHBOARD OFFLINE'), findsOneWidget);
     expect(find.text('LISTENING'), findsNothing);
     expect(find.text('CENTRAL OFFLINE'), findsOneWidget);
     expect(find.text('View All (0) →'), findsOneWidget);
-    expect(find.text('Central Server Unreachable'), findsOneWidget);
+    expect(find.text('Dashboard unavailable'), findsOneWidget);
     expect(find.text('Central Server'), findsOneWidget);
     expect(find.text('Local LittleFS'), findsOneWidget);
     expect(find.text('OV3660 Camera'), findsOneWidget);
 
     // Check Incidents tab empty standby card readiness steps
-    await tester.tap(find.text('Incidents'));
+    await tester.tap(find.text('Alerts'));
     await pumpTransition(tester);
     expect(find.text('Pin Hardware'), findsOneWidget);
     expect(find.text('AI Context Engine'), findsOneWidget);
     expect(find.text('Dossier Archive'), findsOneWidget);
-    await tester.tap(find.text('Monitor'));
+    await tester.tap(find.text('Home'));
     await pumpTransition(tester);
 
     // Connect via Cloudflare Tunnel with empty incident feed -> Armed Standby & WI-FI TUNNEL
@@ -256,10 +258,10 @@ void main() {
     await pumpTransition(tester);
 
     expect(tester.takeException(), isNull);
-    expect(find.text('TUNNEL LIVE'), findsOneWidget);
+    expect(find.text('Dashboard connected'), findsOneWidget);
     expect(find.text('PIN-F360 • WI-FI TUNNEL'), findsOneWidget);
     expect(find.text('LISTENING'), findsOneWidget);
-    expect(find.text('System Armed & Monitoring'), findsOneWidget);
+    expect(find.text('No alerts to show'), findsOneWidget);
   });
 
   testWidgets('LiveMonitorScreen supports offline BLE pairing, mute/unmute, and Network tab control while Trusted Contact stays locked', (WidgetTester tester) async {
@@ -293,7 +295,7 @@ void main() {
     await pumpTransition(tester);
 
     expect(tester.takeException(), isNull);
-    expect(find.text('BLE OFFLINE'), findsOneWidget);
+    expect(find.text('Dashboard offline'), findsOneWidget);
     expect(find.text('PIN-F360 • BLE OFFLINE'), findsOneWidget);
     expect(find.text('OFFLINE MODE • RECORDING READY'), findsOneWidget);
     expect(find.text('82%'), findsOneWidget);
@@ -322,8 +324,9 @@ void main() {
     expect(find.text('OFFLINE MODE ACTIVE'), findsOneWidget);
     expect(find.text('Mute Pin Mic'), findsOneWidget);
     expect(find.text('Disconnect'), findsOneWidget);
-    expect(find.text('Deploy Wi-Fi to Pin'), findsOneWidget);
-    expect(find.text('Reset Pin Wi-Fi'), findsOneWidget);
+    expect(find.text('Send Wi-Fi settings'), findsOneWidget);
+    expect(find.text('Advanced & recovery'), findsOneWidget);
+    expect(find.text('Reset badge Wi-Fi'), findsNothing);
 
     // Toggle BLE mute from Network tab control card
     await tester.ensureVisible(find.text('Mute Pin Mic'));
@@ -352,11 +355,11 @@ void main() {
     );
     expect(muteBtnInNetwork.onPressed, isNull);
     final ElevatedButton deployBtn = tester.widget(
-      find.widgetWithText(ElevatedButton, 'Deploy Wi-Fi to Pin'),
+      find.widgetWithText(ElevatedButton, 'Send Wi-Fi settings'),
     );
     expect(deployBtn.onPressed, isNull);
 
-    await tester.tap(find.text('Monitor'));
+    await tester.tap(find.text('Home'));
     await pumpTransition(tester);
     expect(find.text('HARDWARE LOCKED'), findsOneWidget);
   });

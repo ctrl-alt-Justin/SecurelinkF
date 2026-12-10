@@ -365,7 +365,7 @@ class _MobileSplashScreenState extends State<MobileSplashScreen>
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Smart Wearable Safety Sentinel',
+                      'Wearable safety companion',
                       style: TextStyle(
                         fontSize: 9.5,
                         fontWeight: FontWeight.w600,

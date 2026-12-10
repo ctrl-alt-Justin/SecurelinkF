@@ -50,7 +50,7 @@ class _BatteryTrackerScreenState extends State<BatteryTrackerScreen> {
 
     return RefreshIndicator(
       color: MobileDesignSystem.primaryGreen,
-      backgroundColor: const Color(0xFF0E151A),
+      backgroundColor: const Color(0xFF0C1D17),
       onRefresh: () async {
         widget.service.reconnect();
       },
@@ -217,7 +217,7 @@ class _BatteryTrackerScreenState extends State<BatteryTrackerScreen> {
               if (hasDevices)
                 DropdownButton<String>(
                   value: _sortMode,
-                  dropdownColor: const Color(0xFF141923),
+                  dropdownColor: const Color(0xFF142C24),
                   icon: const Icon(Icons.sort_rounded, color: MobileDesignSystem.accentMint, size: 18),
                   underline: const SizedBox(),
                   style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
@@ -271,7 +271,7 @@ class _BatteryTrackerScreenState extends State<BatteryTrackerScreen> {
                       showModalBottomSheet(
                         context: context,
                         isScrollControlled: true,
-                        backgroundColor: const Color(0xFF0E151A),
+                        backgroundColor: const Color(0xFF0C1D17),
                         shape: const RoundedRectangleBorder(
                           borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
                         ),

@@ -6,6 +6,112 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+const _reviewMint = Color(0xFF61D9AA);
+const _reviewInk = Color(0xFFECF8F2);
+const _reviewSurface = Color(0xFF10251F);
+const _reviewField = Color(0xFF132E26);
+const _reviewBorder = Color(0xFF31584B);
+
+ButtonStyle incidentReviewActionStyle({bool emphasized = false}) {
+  return OutlinedButton.styleFrom(
+    foregroundColor: emphasized ? _reviewMint : _reviewInk,
+    backgroundColor: emphasized ? const Color(0xFF173C30) : _reviewSurface,
+    side: const BorderSide(color: _reviewBorder),
+    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+    minimumSize: const Size(0, 40),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+    textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+  );
+}
+
+ThemeData _incidentReviewTheme(BuildContext context) {
+  final theme = Theme.of(context);
+  final fieldShape = OutlineInputBorder(
+    borderRadius: BorderRadius.circular(11),
+    borderSide: const BorderSide(color: _reviewBorder),
+  );
+  return theme.copyWith(
+    colorScheme: theme.colorScheme.copyWith(
+      primary: _reviewMint,
+      onPrimary: const Color(0xFF08231A),
+      surface: _reviewSurface,
+      onSurface: _reviewInk,
+      outline: _reviewBorder,
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: _reviewField,
+      border: fieldShape,
+      enabledBorder: fieldShape,
+      focusedBorder: fieldShape.copyWith(
+        borderSide: const BorderSide(color: _reviewMint, width: 1.4),
+      ),
+      labelStyle: const TextStyle(color: Color(0xFFBCD8CD)),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+    ),
+    chipTheme: theme.chipTheme.copyWith(
+      backgroundColor: _reviewField,
+      selectedColor: const Color(0xFF23604B),
+      labelStyle: const TextStyle(color: _reviewInk),
+      side: const BorderSide(color: _reviewBorder),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(style: incidentReviewActionStyle()),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        backgroundColor: _reviewMint,
+        foregroundColor: const Color(0xFF08231A),
+        minimumSize: const Size(0, 42),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        foregroundColor: const Color(0xFFBCD8CD),
+        minimumSize: const Size(0, 42),
+      ),
+    ),
+  );
+}
+
+class _ReviewDialogHeading extends StatelessWidget {
+  const _ReviewDialogHeading({required this.icon, required this.title});
+
+  final IconData icon;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: _reviewField,
+            border: Border.all(color: _reviewBorder),
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(9),
+            child: Icon(icon, color: _reviewMint, size: 19),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            title,
+            style: const TextStyle(color: _reviewInk, fontSize: 19, fontWeight: FontWeight.w700),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+ShapeBorder _reviewDialogShape() => RoundedRectangleBorder(
+  borderRadius: BorderRadius.circular(20),
+  side: const BorderSide(color: _reviewBorder),
+);
+
 Future<Uint8List> _post(
   List<String> path,
   Map<String, Object?> body, {
@@ -88,8 +194,10 @@ Future<void> showTrainingFeedback(
 }) async {
   final saved = await showDialog<bool>(
     context: context,
-    builder: (_) =>
-        _TrainingDialog(incidentId: incidentId, transcript: transcript),
+    builder: (dialogContext) => Theme(
+      data: _incidentReviewTheme(dialogContext),
+      child: _TrainingDialog(incidentId: incidentId, transcript: transcript),
+    ),
   );
   if (saved == true && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -130,7 +238,13 @@ class _TrainingDialogState extends State<_TrainingDialog>
       unicode: true,
     ).allMatches(widget.transcript).map((match) => match.group(0)!).toList();
     return AlertDialog(
-      title: const Text('Mark a training word'),
+      backgroundColor: _reviewSurface,
+      surfaceTintColor: Colors.transparent,
+      shape: _reviewDialogShape(),
+      title: _ReviewDialogHeading(
+        icon: Icons.edit_note_rounded,
+        title: widget.incidentId == null ? 'Add training word' : 'Mark training word',
+      ),
       content: SizedBox(
         width: 500,
         child: SingleChildScrollView(
@@ -189,6 +303,7 @@ class _TrainingDialogState extends State<_TrainingDialog>
                 ),
                 DropdownButton<int>(
                   isExpanded: true,
+                  dropdownColor: _reviewField,
                   value: _label,
                   hint: const Text('Choose the intended context'),
                   items: const [
@@ -267,11 +382,14 @@ Future<void> showInvestigationReview(
 }) {
   return showDialog<void>(
     context: context,
-    builder: (_) => _InvestigationDialog(
-      incidentId: incidentId,
-      transcript: transcript,
-      audio: audio,
-      snapshot: snapshot,
+    builder: (dialogContext) => Theme(
+      data: _incidentReviewTheme(dialogContext),
+      child: _InvestigationDialog(
+        incidentId: incidentId,
+        transcript: transcript,
+        audio: audio,
+        snapshot: snapshot,
+      ),
     ),
   );
 }
@@ -343,7 +461,13 @@ class _InvestigationDialogState extends State<_InvestigationDialog>
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Investigation access'),
+      backgroundColor: _reviewSurface,
+      surfaceTintColor: Colors.transparent,
+      shape: _reviewDialogShape(),
+      title: const _ReviewDialogHeading(
+        icon: Icons.lock_outline_rounded,
+        title: 'Request original evidence',
+      ),
       content: SizedBox(
         width: 540,
         child: SingleChildScrollView(
