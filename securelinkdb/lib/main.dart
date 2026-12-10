@@ -14,6 +14,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'mobile/securelink_mobile_app.dart';
 import 'ordinary_speech_preview.dart';
 import 'backend_launcher.dart';
+import 'mobile/widgets/wireless_pin_enrollment.dart';
 import 'incident_review.dart';
 import 'stage2_status.dart';
 
@@ -8419,7 +8420,7 @@ class _PinSetupDialogState extends State<_PinSetupDialog> with SingleTickerProvi
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 3, initialIndex: 1, vsync: this);
     _loadNetworkAndPorts();
     _generatePairingCode();
     _pollUsbStatus();
@@ -8921,9 +8922,23 @@ class _PinSetupDialogState extends State<_PinSetupDialog> with SingleTickerProvi
   }
 
   Widget _buildBlePairingCodeTab() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const WirelessPinInvitePanel(),
+        const SizedBox(height: 16),
+        ExpansionTile(
+          title: const Text('Manual pairing code (fallback)'),
+          children: [_buildManualPinPairingCode()],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildManualPinPairingCode() {
     final minutes = (_pairingCodeTtl ~/ 60).toString().padLeft(2, '0');
     final seconds = (_pairingCodeTtl % 60).toString().padLeft(2, '0');
-    final progress = _pairingCodeTtl / 300.0;
+    final progress = (_pairingCodeTtl / 600.0).clamp(0.0, 1.0).toDouble();
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
@@ -9777,7 +9792,7 @@ class _PinSetupDialogState extends State<_PinSetupDialog> with SingleTickerProvi
                     ),
                     Tab(
                       icon: Icon(Icons.key_rounded, size: 16),
-                      text: '🔑 BLE Pairing Code',
+                      text: 'Wireless setup',
                     ),
                     Tab(
                       icon: Icon(Icons.wifi_tethering_rounded, size: 16),

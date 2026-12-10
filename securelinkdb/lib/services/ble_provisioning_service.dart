@@ -1412,6 +1412,7 @@ class BleProvisioningService extends ChangeNotifier {
     required String host,
     Duration timeout = const Duration(seconds: 25),
     bool keepConnected = false,
+    String? enrollmentCode,
   }) async {
     if (_isBusy) {
       return _status;
@@ -1468,6 +1469,7 @@ class BleProvisioningService extends ChangeNotifier {
         'ssid': ssid.trim(),
         'password': password,
         'host': host.trim(),
+        if (enrollmentCode != null) 'pairing_code': enrollmentCode,
       });
       await _writeConfigJson(_activeConfigChar!, payloadJson, _activeMtu);
       _pendingWriteDispatched = true;
@@ -1525,6 +1527,7 @@ class BleProvisioningService extends ChangeNotifier {
     required DiscoveredBlePin pin,
     Duration timeout = const Duration(seconds: 10),
     bool keepConnected = false,
+    String? enrollmentCode,
   }) async {
     if (_isBusy) {
       return _status;

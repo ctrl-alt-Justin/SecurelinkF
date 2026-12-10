@@ -12,7 +12,7 @@
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <esp_mac.h>
-#include <esp_system.h>
+#include <esp_random.h>
 #include "esp_camera.h"
 #include <BLEDevice.h>
 #include <BLEServer.h>
@@ -983,6 +983,11 @@ void processBleProvisioningLoop() {
         n_pcode.replace("-", "");
         n_pcode.replace(" ", "");
 
+        if (n_pcode.length() == 32 && pin_device_token.length() > 0) {
+            notifyBleStatus("FAILED:ALREADY_ENROLLED");
+            return;
+        }
+
         prefs.putString("ssid", n_ssid);
         prefs.putString("pass", n_pass);
         if (n_host.length() > 0) {
@@ -1684,7 +1689,7 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
                 Serial.printf("[WS] Transmitted auth frame for %s\n", pin_device_id.c_str());
             } else {
                 String pendingPcode = prefs.getString("pcode_pending", "");
-                if (pendingPcode.length() == 6) {
+                if ((pendingPcode.length() == 6 || pendingPcode.length() == 32)) {
                     String pairPayload = "{\"type\":\"pair\",\"pairing_code\":\"" + pendingPcode + "\",\"mac\":\"" + pin_mac_address + "\",\"firmware_version\":\"2.1\"}";
                     ws.sendTXT(pairPayload);
                     Serial.printf("[WS] Transmitted pairing handshake for %s\n", pin_device_id.c_str());
@@ -1910,7 +1915,7 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
                         Serial.println("[WS-AUTH] Responded to auth challenge with token frame.");
                     } else {
                         String pendingPcode = prefs.getString("pcode_pending", "");
-                        if (pendingPcode.length() == 6) {
+                        if ((pendingPcode.length() == 6 || pendingPcode.length() == 32)) {
                             String pairPayload = "{\"type\":\"pair\",\"pairing_code\":\"" + pendingPcode + "\",\"mac\":\"" + pin_mac_address + "\",\"firmware_version\":\"2.1\"}";
                             ws.sendTXT(pairPayload);
                             Serial.println("[WS-AUTH] Responded to auth challenge with pending pairing code.");
@@ -2398,7 +2403,7 @@ void discoverCheckpoint() {
     if (hasActiveStream || hasPendingWsConnect || ws.isConnected() || wifiConnectInProgress || bleWifiAttemptActive || bleShutdownScheduled || isOfflineRecording || (bleProvisioningActive && !bleKeepWifiCoex)) return;
 
     String pendingPcode = prefs.getString("pcode_pending", "");
-    bool hasPendingPairing = (pendingPcode.length() == 6);
+    bool hasPendingPairing = ((pendingPcode.length() == 6 || pendingPcode.length() == 32));
     if ((!hasStoredCredentials || pin_device_token.length() == 0) && !hasPendingPairing) {
         static unsigned long lastUnpairedLog = 0;
         if (millis() - lastUnpairedLog > 10000) {
@@ -2414,6 +2419,12 @@ void discoverCheckpoint() {
         return;
     }
 
+    // A dashboard QR supplies a specific hub. Don't send its enrollment
+    // secret to whichever server replies first to LAN discovery.
+    if (pendingPcode.length() == 32) {
+        if (server_host.length() > 0) connectWebSocket(server_host, server_port);
+        return;
+    }
     if (cachedServerIP != "") {
         connectWebSocket(cachedServerIP, server_port);
         return;

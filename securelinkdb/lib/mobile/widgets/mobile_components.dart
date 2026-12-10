@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/ble_provisioning_service.dart';
+import 'wireless_pin_enrollment.dart';
 import '../models/device_model.dart';
 import '../services/mobile_server_service.dart';
 import 'pair_mobile_modal.dart';
@@ -3474,10 +3475,21 @@ class _PinNetworkSetupSheetState extends State<PinNetworkSetupSheet> {
             ),
             const SizedBox(height: 6),
             const Text(
-              'Connect the dashboard first, then set up your badge.',
+              'Use the Add Pin QR for school setup. Use a companion invitation for normal app access.',
               style: TextStyle(color: Colors.white70, height: 1.4),
             ),
             const SizedBox(height: 14),
+            if (!widget.service.isActiveProfileTrustedContact &&
+                (Platform.isAndroid || Platform.isIOS)) ...[
+              FilledButton.icon(
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => const WirelessPinPhoneSetup(),
+                )),
+                icon: const Icon(Icons.qr_code_scanner_rounded),
+                label: const Text('Scan Add Pin QR'),
+              ),
+              const SizedBox(height: 14),
+            ],
             TopLitGlassCard(
               padding: const EdgeInsets.all(16),
               child: _buildSectionAContent(),

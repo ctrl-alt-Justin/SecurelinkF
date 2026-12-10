@@ -383,7 +383,8 @@ def load_active_pairing_codes() -> Dict[str, Dict[str, Any]]:
 def save_active_pairing_codes():
     try:
         now = time.time()
-        valid = {k: v for k, v in active_pairing_codes.items() if now <= v.get("expires_at", 0)}
+        valid = {k: v for k, v in active_pairing_codes.items()
+                 if now <= v.get("expires_at", 0) and not v.get("wireless_enrollment")}
         with open(ACTIVE_PAIRING_CODES_FILE, "w", encoding="utf-8") as f:
             json.dump(valid, f, indent=2)
     except Exception as e:
@@ -2393,11 +2394,72 @@ async def generate_pairing_code_api(request: Request, payload: Optional[dict] = 
         "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     }
 
+def _wireless_invite_state(entry: dict, connected_ids) -> str:
+    if time.time() >= entry.get("expires_at", 0):
+        return "expired"
+    if entry.get("used") and entry.get("device_id") in connected_ids:
+        return "ready"
+    return "connecting" if entry.get("device_id") else "waiting_for_scan"
+
+
+@app.post("/api/pin/wireless-invite")
+async def create_wireless_pin_invite(request: Request):
+    require_desktop_pairing_admin(request)
+    from ipaddress import IPv4Address
+    ip = get_primary_ip()
+    try:
+        address = IPv4Address(ip)
+        if not address.is_private or address.is_loopback or address.is_unspecified:
+            raise ValueError("Not a LAN address")
+    except ValueError:
+        raise HTTPException(status_code=503, detail="Connect this computer to the school's local network first")
+    code = secrets.token_hex(16)
+    expiry = int(time.time()) + 300
+    async with pin_registration_lock:
+        for old, item in list(active_pairing_codes.items()):
+            if item.get("wireless_enrollment") and not item.get("used"):
+                active_pairing_codes.pop(old, None)
+        active_pairing_codes[code] = {
+            "expires_at": expiry, "used": False, "device_id": None, "wireless_enrollment": True,
+        }
+    return {"type": "securelink_pin_enrollment", "code": code,
+            "hub": f"http://{ip}:{SERVER_PORT}", "expires_at": expiry}
+
+
+@app.post("/api/pin/wireless-invite/status")
+async def wireless_pin_invite_status(payload: dict):
+    code = str(payload.get("code", ""))
+    entry = active_pairing_codes.get(code, {}) if re.fullmatch(r"[0-9a-f]{32}", code) else {}
+    if not entry.get("wireless_enrollment"):
+        raise HTTPException(status_code=404, detail="Setup QR is invalid or expired")
+    return {"state": _wireless_invite_state(entry, pin_active_sockets),
+            "device_id": entry.get("device_id")}
+
+
+@app.post("/api/pin/wireless-invite/select")
+async def select_wireless_enrollment_pin(payload: dict):
+    code = str(payload.get("code", ""))
+    device_id = str(payload.get("device_id", "")).strip().upper()
+    if not re.fullmatch(r"[0-9a-f]{32}", code) or not re.fullmatch(r"PIN-[A-Z0-9]{1,24}", device_id):
+        raise HTTPException(status_code=400, detail="Select a valid SecureLink pin")
+    async with pin_registration_lock:
+        entry = active_pairing_codes.get(code, {})
+        if not entry.get("wireless_enrollment") or time.time() >= entry.get("expires_at", 0) or entry.get("used"):
+            raise HTTPException(status_code=410, detail="Ask the dashboard for a new setup QR")
+        if entry.get("device_id") not in (None, device_id):
+            raise HTTPException(status_code=409, detail="This QR is already assigned to another pin")
+        existing = load_device_credentials().get(device_id, {})
+        if existing.get("revoked") or existing.get("token_hash"):
+            raise HTTPException(status_code=409, detail="This pin is already enrolled or revoked. Ask school IT before resetting it.")
+        entry["device_id"] = device_id
+    return {"state": "connecting", "device_id": device_id}
+
+
 @app.get("/api/pairing-code/status/{code}")
 async def get_pairing_code_status(code: str):
     """Pollable endpoint for dashboard to check pairing progress for a specific code."""
     cleanup_expired_pending_registrations()
-    code_data = active_pairing_codes.get(code.strip())
+    code_data = active_pairing_codes.get(code.strip()) if re.fullmatch(r"[0-9]{6}", code.strip()) else None
     now = time.time()
     if not code_data:
         return {
@@ -2455,6 +2517,8 @@ async def register_pin_api(payload: dict):
         if existing.get("mac") and re.sub(r"[:-]", "", existing["mac"]).upper() != re.sub(r"[:-]", "", mac).upper():
             return {"status": "error", "code": "ERR_PIN_MISMATCH", "message": "Pin identity does not match the registry."}
         code_info = active_pairing_codes.get(pairing_code)
+        if code_info and code_info.get("wireless_enrollment"):
+            return {"status": "error", "code": "ERR_USE_BLE", "message": "Finish QR setup on the selected Bluetooth pin."}
         
         # Check if code exists and is within TTL
         if not code_info or now > code_info.get("expires_at", 0):
@@ -4739,6 +4803,7 @@ async def pin_websocket_endpoint(websocket: WebSocket):
                             mac_matches = not existing.get("mac") or re.sub(r"[:-]", "", existing["mac"]).upper() == re.sub(r"[:-]", "", pair_mac).upper()
                             if (code_info and not code_info.get("used", False)
                                     and code_info.get("device_id") in (None, device_id)
+                                    and (not code_info.get("wireless_enrollment") or code_info.get("device_id") == device_id)
                                     and not existing.get("revoked") and not existing.get("token_hash")
                                     and mac_matches and now <= code_info.get("expires_at", 0)):
                                 code_info["used"] = True
