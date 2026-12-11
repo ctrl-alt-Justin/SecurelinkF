@@ -93,6 +93,7 @@ class USBDeviceManager:
         on_snapshot_received: Optional[Callable[[str, bytes], None]] = None,
         enroll_credential_fn: Optional[Callable[[str, str, str], tuple]] = None,
     ):
+        self.on_mute_ack = None
         self.on_device_update = on_device_update
         self.on_audio_complete = on_audio_complete
         self.verify_credential_fn = verify_credential_fn
@@ -543,7 +544,7 @@ class USBDeviceManager:
             logger.error(f"[USB-ERR] Unexpected danger trigger exception: {e}")
             return False
 
-    def send_mute_command(self, muted: bool, device_id: Optional[str] = None) -> bool:
+    def send_mute_command(self, muted: bool, device_id: Optional[str] = None, request_id: Optional[str] = None) -> bool:
         """
         Deliver SL:MUTE or SL:UNMUTE to the connected, authenticated USB Smart Pin.
         Never raises on serial errors.
@@ -563,7 +564,7 @@ class USBDeviceManager:
                 self.device_id,
             )
             return False
-        cmd = "SL:MUTE" if muted else "SL:UNMUTE"
+        cmd = f"SL:SET_MUTE:{int(muted)}:{request_id}" if request_id else ("SL:MUTE" if muted else "SL:UNMUTE")
         try:
             return self.send_line(cmd)
         except Exception as e:
@@ -1013,6 +1014,24 @@ class USBDeviceManager:
                 self.vad_disarm_reason = None
                 logger.info("[VAD-STATE] Device reports VAD ARMED.")
                 self._emit_device_update(state="VAD ARMED")
+
+        elif cmd in ("MIC", "MUTE_ACK") and self.is_authenticated:
+            if cmd == "MIC":
+                if len(parts) != 3 or parts[2] not in ("MUTED", "UNMUTED"):
+                    return
+                muted = parts[2] == "MUTED"
+            else:
+                if len(parts) != 4 or parts[3] not in ("0", "1"):
+                    return
+                muted = parts[3] == "1"
+            if muted:
+                self.audio_streaming = False
+                self.audio_accumulator.clear()
+                self.seen_chunk_seqs.clear()
+            self.vad_state = "MIC MUTED" if muted else ("VAD DISARMED" if self.vad_explicitly_disarmed else "VAD ARMED")
+            self._emit_device_update(state=self.vad_state)
+            if cmd == "MUTE_ACK" and self.on_mute_ack:
+                self.on_mute_ack(self.device_id, parts[2], muted)
 
         elif cmd == "CONFIG":
             logger.info(f"[USB-CFG] Pin acknowledged config: {cmd_str}")

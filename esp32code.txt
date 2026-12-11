@@ -1246,7 +1246,9 @@ bool micInitialized = false;
 bool vadInitialized = false;
 volatile bool vadExplicitlyDisarmed = false;
 String vadDisarmReason = "OPERATIONAL";
+#ifndef ENABLE_PHYSICAL_MUTE_SWITCH
 #define ENABLE_PHYSICAL_MUTE_SWITCH 0
+#endif
 constexpr int PHYSICAL_MUTE_PIN = 2; // XIAO D1, latching switch to GND
 constexpr int BATTERY_LED_PIN = 4;   // XIAO D3, active HIGH via series resistor
 volatile bool micMuted = false;
@@ -1448,6 +1450,9 @@ void updateBatteryLed() {
 }
 
 void applyMicrophoneMute() {
+#if ENABLE_PHYSICAL_MUTE_SWITCH
+    if (digitalRead(PHYSICAL_MUTE_PIN) == LOW) physicalMicMute = true;
+#endif
     const bool mute = remoteMicMute || physicalMicMute;
     if (mute != micMuted) {
         if (mute) micMuted = true;
@@ -1841,6 +1846,15 @@ void onWebSocketEvent(WStype_t type, uint8_t* payload, size_t length) {
                         delay(200);
                         Serial.println("[SYS] Rebooting to connect to updated checkpoint...");
                         ESP.restart();
+                    }
+                } else if (msg.startsWith("CMD:SET_MUTE:")) {
+                    const String payload = msg.substring(13);
+                    const String requestId = payload.substring(2);
+                    if ((payload.startsWith("0:") || payload.startsWith("1:")) && requestId.length() == 24) {
+                        remoteMicMute = payload.charAt(0) == '1';
+                        applyMicrophoneMute();
+                        String reply = "MUTE_ACK:" + requestId + ":" + (micMuted ? "1" : "0");
+                        ws.sendTXT(reply);
                     }
                 } else if (msg == "CMD:MUTE" || msg == "CMD:UNMUTE") {
                     remoteMicMute = (msg == "CMD:MUTE");
@@ -2662,6 +2676,14 @@ void handleSerialCommands() {
                 Serial.printf("SL:VAD:RECOVER:FAIL:mic=%d:vad=%d\n", micInitialized ? 1 : 0, vadInitialized ? 1 : 0);
             }
             Serial.flush();
+        } else if (line.startsWith("SL:SET_MUTE:")) {
+            const String payload = line.substring(12);
+            const String requestId = payload.substring(2);
+            if ((payload.startsWith("0:") || payload.startsWith("1:")) && requestId.length() == 24) {
+                remoteMicMute = payload.charAt(0) == '1';
+                applyMicrophoneMute();
+                Serial.println("SL:MUTE_ACK:" + requestId + ":" + (micMuted ? "1" : "0"));
+            }
         } else if (line == "SL:MUTE" || line == "SL:UNMUTE") {
             remoteMicMute = (line == "SL:MUTE");
             applyMicrophoneMute();

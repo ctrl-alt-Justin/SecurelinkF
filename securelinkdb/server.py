@@ -347,6 +347,22 @@ registered_devices = {}
 active_pins = {} # Map of websocket -> device_id
 pin_active_sockets = {} # Authoritative map of device_id -> newest active websocket
 pin_muted_states: Dict[str, bool] = {} # In-memory per-pin mic mute state (default False)
+pending_mute_commands = {}
+
+
+def _resolve_mute_command(pin_id, request_id, transport, actual_muted):
+    pending = pending_mute_commands.get(pin_id)
+    if pending and pending[0] == request_id and pending[1] is transport and not pending[2].done():
+        pending[2].set_result(actual_muted)
+
+
+def _on_usb_mute_ack(pin_id, request_id, actual_muted):
+    if fastapi_event_loop and fastapi_event_loop.is_running():
+        fastapi_event_loop.call_soon_threadsafe(
+            _resolve_mute_command, str(pin_id or "").upper(), request_id, usb_mgr, actual_muted
+        )
+
+
 harmful_words_only = False # Default False so all speech during testing is visible on the dashboard!
 
 
@@ -889,6 +905,8 @@ usb_mgr = USBDeviceManager(
     enroll_credential_fn=_enroll_usb_credential,
     on_snapshot_received=_on_usb_snapshot_received,
 )
+
+usb_mgr.on_mute_ack = _on_usb_mute_ack
 
 AUDIO_STREAM_CONFIG_FILE = "audio_stream_config.json"
 VALID_MAX_STREAM_DURATIONS = (0, 5, 6, 7, 8, 9, 10, 11, 12)
@@ -2751,71 +2769,35 @@ async def get_pin_diagnostics(device_id: str):
 
 
 async def set_pin_mute_state(pin_id: str, muted: bool) -> dict:
-    """Update per-pin microphone mute state, relay CMD:MUTE/SL:MUTE to hardware, and broadcast updates."""
-    raw_id = str(pin_id or "").strip().upper()
-    muted_flag = bool(muted)
-    if raw_id and raw_id != "ALL":
-        targets = [raw_id]
-    else:
-        online_targets = [
-            pid for pid, info in list(registered_devices.items())
-            if isinstance(info, dict) and info.get("online")
-        ]
-        targets = online_targets or list(registered_devices.keys())
-
-    if not targets:
-        return {
-            "status": "ok",
-            "pin_id": raw_id or "NONE",
-            "muted": muted_flag,
-            "dispatched": 0,
-            "devices": [],
-        }
-
-    cmd_ws = "CMD:MUTE" if muted_flag else "CMD:UNMUTE"
-    dispatched = 0
-    updated_devices = []
-
-    for pid in targets:
-        pin_muted_states[pid] = muted_flag
-
-        if usb_mgr.is_authenticated and usb_mgr.device_id and str(usb_mgr.device_id).strip().upper() == pid:
-            if usb_mgr.send_mute_command(muted_flag, device_id=pid):
-                dispatched += 1
-
-        target_sockets = []
-        for ws, d_id in list(active_pins.items()):
-            if str(d_id).strip().upper() == pid and ws not in target_sockets:
-                target_sockets.append(ws)
-        primary_ws = pin_active_sockets.get(pid)
-        if primary_ws is not None and primary_ws not in target_sockets:
-            target_sockets.append(primary_ws)
-
-        for pin_ws in target_sockets:
-            try:
-                await pin_ws.send_text(cmd_ws)
-                dispatched += 1
-            except Exception as send_err:
-                print(f"[MUTE-ERR] Failed to relay '{cmd_ws}' to {pid}: {send_err}")
-
-        dev = recalculate_pin_connection_state(pid)
-        updated_devices.append(dev)
-        await broadcast_to_clients({"event_type": "device_update", "device": dev})
-        await broadcast_to_clients({
-            "event_type": "pin_mute_update",
-            "pin_id": pid,
-            "muted": muted_flag,
-            "device": dev,
-        })
-
-    print(f"[MUTE] Pin(s) {targets} mic muted={muted_flag} (relayed={dispatched})")
-    return {
-        "status": "ok",
-        "pin_id": raw_id or targets[0],
-        "muted": muted_flag,
-        "dispatched": dispatched,
-        "devices": updated_devices,
-    }
+    """Apply one targeted command and accept only its matching firmware reply."""
+    pid = str(pin_id or "").strip().upper()
+    def result(status, actual=None):
+        return {"status": status, "pin_id": pid, "muted": actual}
+    if not pid or pid == "ALL":
+        return result("select_pin")
+    if pid in pending_mute_commands:
+        return result("pending")
+    use_usb = usb_mgr.is_authenticated and str(usb_mgr.device_id or "").strip().upper() == pid
+    transport = usb_mgr if use_usb else pin_active_sockets.get(pid)
+    if transport is None:
+        return result("pin_unreachable")
+    request_id = secrets.token_hex(12)
+    reply = asyncio.get_running_loop().create_future()
+    pending_mute_commands[pid] = (request_id, transport, reply)
+    try:
+        if use_usb:
+            if not usb_mgr.send_mute_command(muted, device_id=pid, request_id=request_id):
+                return result("pin_unreachable")
+        else:
+            await asyncio.wait_for(transport.send_text(f"CMD:SET_MUTE:{int(muted)}:{request_id}"), timeout=2)
+        actual = await asyncio.wait_for(reply, timeout=4)
+        return result("confirmed" if actual == muted else "device_override", actual)
+    except Exception:
+        return result("not_confirmed")
+    finally:
+        if not reply.done():
+            reply.cancel()
+        pending_mute_commands.pop(pid, None)
 
 
 @app.post("/api/pin/mute")
@@ -5090,6 +5072,12 @@ async def pin_websocket_endpoint(websocket: WebSocket):
 
             if "text" in message:
                 text_msg = message["text"]
+                if text_msg.startswith("MUTE_ACK:"):
+                    parts = text_msg.split(":")
+                    if (len(parts) == 3 and parts[2] in ("0", "1")
+                            and pin_active_sockets.get(device_id) is websocket):
+                        _resolve_mute_command(device_id, parts[1], websocket, parts[2] == "1")
+                    continue
                 if text_msg in ("OK:MIC_MUTED", "OK:MIC_UNMUTED"):
                     firmware_muted = text_msg == "OK:MIC_MUTED"
                     registered_devices[device_id]["firmware_muted"] = firmware_muted

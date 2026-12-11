@@ -61,7 +61,7 @@ For approved cloud comparison, set `SECURELINK_CLOUD_REVIEW=1` and configure `OP
 
 ## Prototype indicators
 
-Wire a latching mute switch between D1 (GPIO 2) and GND, and an external LED from D3 (GPIO 4) through a 330 Ω resistor to GND, observing the LED polarity. The switch takes precedence over the dashboard's unmute command. The LED repeats every four seconds with one flash at 0–20%, two at 21–50%, and three above 50%. An unavailable battery reading leaves it off. Battery measurement uses the existing divider on D0 (GPIO 1).
+Wire a latching mute switch between D1 (GPIO 2) and GND, and an external LED from D3 (GPIO 4) through a 330 Ω resistor to GND, observing the LED polarity. The switch takes precedence over the dashboard's unmute command. Physical mute stays off in firmware builds for boards without a separate switch; enable ENABLE_PHYSICAL_MUTE_SWITCH=1 only for a wired test unit. Before sign-off, close the switch during a staged clip, verify the partial stream is discarded and an app unmute stays muted, then reconnect and confirm that the switch still wins. The LED repeats every four seconds with one flash at 0–20%, two at 21–50%, and three above 50%. An unavailable battery reading leaves it off. Battery measurement uses the existing divider on D0 (GPIO 1).
 
 ## Local USB Audio Diagnostics
 

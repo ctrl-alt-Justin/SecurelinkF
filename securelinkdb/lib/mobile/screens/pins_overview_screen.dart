@@ -919,7 +919,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
                     SizedBox(
                       width: double.infinity,
                       child: ElevatedButton.icon(
-                        onPressed: hasPin
+                        onPressed: hasPin && !widget.service.isPinMutePending(primaryPin.id)
                             ? () => widget.service.setPinMuted(!isMuted, pinId: primaryPin.id)
                             : null,
                         icon: Icon(
@@ -927,7 +927,8 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
                           size: 17,
                         ),
                         label: Text(
-                          isMuted ? 'Unmute Pin Mic' : 'Mute Pin Mic',
+                          widget.service.pinMuteFeedback(primaryPin?.id) ??
+                               (isMuted ? 'Unmute Pin Mic' : 'Mute Pin Mic'),
                           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
                         ),
                         style: ElevatedButton.styleFrom(
@@ -1397,7 +1398,7 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
                                 ),
                                 const Spacer(),
                                 OutlinedButton.icon(
-                                  onPressed: dev.online
+                                  onPressed: dev.online && !widget.service.isPinMutePending(dev.id)
                                       ? () => widget.service.setPinMuted(!devMuted, pinId: dev.id)
                                       : null,
                                   icon: Icon(
@@ -1405,7 +1406,8 @@ class _PinsOverviewScreenState extends State<PinsOverviewScreen> {
                                     size: 14,
                                   ),
                                   label: Text(
-                                    devMuted ? 'Unmute Pin Mic' : 'Mute Pin Mic',
+                                    widget.service.pinMuteFeedback(dev.id) ??
+                                         (devMuted ? 'Unmute Pin Mic' : 'Mute Pin Mic'),
                                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
                                   ),
                                   style: OutlinedButton.styleFrom(

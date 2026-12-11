@@ -2758,54 +2758,56 @@ class MobileServerService extends ChangeNotifier {
     reconnect();
   }
 
+  final Map<String, String> _pendingMuteLabels = {};
+  final Map<String, String> _muteFailures = {};
+  bool _muteServiceDisposed = false;
+
+  bool isPinMutePending(String? id) =>
+      _pendingMuteLabels.containsKey(id?.trim().toUpperCase());
+
+  String? pinMuteFeedback(String? id) {
+    final key = id?.trim().toUpperCase();
+    return _pendingMuteLabels[key] ?? _muteFailures[key];
+  }
+
   Future<void> setPinMuted(bool muted, {String? pinId}) async {
     if (isActiveProfileTrustedContact) return;
-    final targetPinId = (pinId ?? primaryConnectedPin?.id ?? '').trim().toUpperCase();
-    if (targetPinId.isEmpty) return;
+    final targetPinId =
+        (pinId ?? primaryConnectedPin?.id ?? '').trim().toUpperCase();
+    if (targetPinId.isEmpty || isPinMutePending(targetPinId)) return;
 
-    _pinMutedStates[targetPinId] = muted;
-    if (_devices.containsKey(targetPinId)) {
-      final existing = _devices[targetPinId]!;
-      _devices[targetPinId] = existing.copyWith(
-        muted: muted,
-        state: existing.online
-            ? (muted
-                ? 'MIC MUTED'
-                : (existing.state.toUpperCase().contains('MUTED') ? 'VAD ARMED' : existing.state))
-            : existing.state,
-      );
-    }
+    _muteFailures.remove(targetPinId);
+    _pendingMuteLabels[targetPinId] = muted ? 'Muting…' : 'Unmuting…';
     notifyListeners();
 
-    final payload = {
-      'type': 'set_pin_mute',
-      'event_type': 'set_pin_mute',
-      'pin_id': targetPinId,
-      'muted': muted,
-    };
-
-    bool sentViaWs = false;
-    if (_isConnected && _channel != null) {
-      try {
-        _channel!.sink.add(jsonEncode(payload));
-        sentViaWs = true;
-      } catch (_) {}
-    }
-
-    if (!sentViaWs) {
-      final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
-      try {
-        final req = await client
-            .postUrl(getApiUri('/pin/mute'))
-            .timeout(const Duration(seconds: 2));
-        req.headers.contentType = ContentType.json;
-        req.write(jsonEncode({'pin_id': targetPinId, 'muted': muted}));
-        final res = await req.close().timeout(const Duration(seconds: 2));
-        await res.drain<void>();
-      } catch (_) {
-      } finally {
-        client.close(force: true);
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+    try {
+      final req = await client.postUrl(getApiUri('/pin/mute')).timeout(
+        const Duration(seconds: 2),
+      );
+      req.headers.contentType = ContentType.json;
+      req.write(jsonEncode({'pin_id': targetPinId, 'muted': muted}));
+      final res = await req.close().timeout(const Duration(seconds: 8));
+      final raw = await utf8.decoder.bind(res).join().timeout(
+        const Duration(seconds: 2),
+      );
+      final data = jsonDecode(raw);
+      if (res.statusCode != HttpStatus.ok ||
+          data is! Map<String, dynamic> ||
+          data['pin_id'] != targetPinId ||
+          data['status'] != 'confirmed' ||
+          data['muted'] != muted) {
+        _muteFailures[targetPinId] =
+            data is Map && data['status'] == 'device_override'
+                ? 'Badge stayed muted. Check its switch.'
+                : 'Couldn’t confirm. Tap to retry.';
       }
+    } catch (_) {
+      _muteFailures[targetPinId] = 'Couldn’t confirm. Tap to retry.';
+    } finally {
+      client.close(force: true);
+      _pendingMuteLabels.remove(targetPinId);
+      if (!_muteServiceDisposed) notifyListeners();
     }
   }
 
@@ -2833,6 +2835,7 @@ class MobileServerService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _muteServiceDisposed = true;
     _channel?.sink.close();
     _pingTimer?.cancel();
     _reconnectTimer?.cancel();

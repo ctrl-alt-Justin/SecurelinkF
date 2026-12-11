@@ -940,7 +940,9 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
     final bool isMuted = pinLiveServer
         ? (widget.service.isPinMutedFor(pin.id) || pin.muted)
         : (pinLiveBle ? _bleService.isConnectedPinMuted : false);
-    final bool canMute = pinLive && !isTrustedReadOnly && !_isTogglingBleMute;
+    final bool isChangingMute = _isTogglingBleMute ||
+        widget.service.isPinMutePending(pin?.id);
+    final bool canMute = pinLive && !isTrustedReadOnly && !isChangingMute;
     final String pinId = pinLiveBle
         ? ((bleState != null && bleState.deviceId.isNotEmpty
                 ? bleState.deviceId
@@ -1297,7 +1299,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (_isTogglingBleMute) ...[
+                          if (isChangingMute) ...[
                             SizedBox(
                               width: 16,
                               height: 16,
@@ -1349,7 +1351,10 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
                             const SizedBox(width: 9),
                           ],
                           Text(
-                            _isTogglingBleMute
+                            (pinLiveServer
+                                 ? widget.service.pinMuteFeedback(pin?.id)
+                                 : null) ??
+                             (isChangingMute
                                 ? 'UPDATING PIN MIC...'
                                 : (isTrustedReadOnly
                                     ? 'HARDWARE LOCKED'
@@ -1367,7 +1372,7 @@ class _LiveMonitorScreenState extends State<LiveMonitorScreen> {
                                                 : 'MIC MUTED • TAP TO UNMUTE')
                                             : (plain
                                                 ? 'PAUSE PIN MICROPHONE'
-                                                : 'MUTE PIN MIC')))),
+                                                : 'MUTE PIN MIC'))))),
                             style: TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w900,
