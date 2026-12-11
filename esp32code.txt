@@ -98,8 +98,6 @@ String wifi_ssid = "";
 String wifi_pass = "";
 String wifi_ssid2 = "";
 String wifi_pass2 = "";
-static const char* FALLBACK_WIFI_SSID = "CDM Admin";
-static const char* FALLBACK_WIFI_PASS = "CDM@9!!!!!";
 String server_host = "";
 int server_port = 8080;
 const char* WS_PATH_PRIMARY = "/";
@@ -166,6 +164,7 @@ bool wifiConnectInProgress = false;
 unsigned long wifiConnectStartedAt = 0;
 int wifiFailStreak = 0;
 bool usingBackupWifi = false;
+static constexpr int SAVED_WIFI_SLOT_COUNT = 2;
 int wifiCandidateSlot = 0;
 bool forceConfigPortal = false;
 bool needImmediateHeartbeat = false;
@@ -633,7 +632,7 @@ void printBleWifiDiagnostics(const char* stage) {
     size_t nameLen = ble_device_name.length();
     size_t scanRespBytes = 3 + (nameLen > 0 ? (2 + nameLen) : 0);
     Serial.printf(
-        "[DIAG:%s] BLE_Name='%s' (%uB) | ServiceUUID=%s | ConfigUUID=%s | StatusUUID=%s | ADV=21/31B(Flags+UUID128) | ScanResp=%u/31B(TxPwr+Name,setScanResponse=true) | bleActive=%s | WiFi(mode=%d,status=%d,ip=%s,rssi=%d,connecting=%s,forcePortal=%s,primary='%s',backup='%s',fallback='%s') | freeHeap=%lu\n",
+        "[DIAG:%s] BLE_Name='%s' (%uB) | ServiceUUID=%s | ConfigUUID=%s | StatusUUID=%s | ADV=21/31B(Flags+UUID128) | ScanResp=%u/31B(TxPwr+Name,setScanResponse=true) | bleActive=%s | WiFi(mode=%d,status=%d,ip=%s,rssi=%d,connecting=%s,forcePortal=%s,primary='%s',backup='%s') | freeHeap=%lu\n",
         stage,
         ble_device_name.c_str(),
         (unsigned int)nameLen,
@@ -650,7 +649,6 @@ void printBleWifiDiagnostics(const char* stage) {
         forceConfigPortal ? "YES" : "NO",
         wifi_ssid.length() > 0 ? wifi_ssid.c_str() : "(none)",
         wifi_ssid2.length() > 0 ? wifi_ssid2.c_str() : "(none)",
-        FALLBACK_WIFI_SSID,
         (unsigned long)ESP.getFreeHeap()
     );
 }
@@ -1078,7 +1076,7 @@ void processBleProvisioningLoop() {
         } else if (millis() - bootWifiWatchStartedAt >= activeBootWifiTimeoutMs) {
             bootWifiWatchActive = false;
             if (!bleProvisioningActive) {
-                Serial.printf("[WIFI] Saved/fallback Wi-Fi did not connect within %lus. Pausing Wi-Fi and starting BLE provisioning mode...\n",
+                Serial.printf("[WIFI] Saved Wi-Fi did not connect within %lus. Pausing Wi-Fi and starting BLE provisioning mode...\n",
                     (unsigned long)(activeBootWifiTimeoutMs / 1000));
                 startBleProvisioning();
             }
@@ -2093,9 +2091,6 @@ void loadPreferences() {
     if (wifi_ssid2.length() > 0) {
         Serial.printf("[CFG] Backup/Roaming Wi-Fi SSID: '%s'\n", wifi_ssid2.c_str());
     }
-    if (strlen(FALLBACK_WIFI_SSID) > 0) {
-        Serial.printf("[CFG] Built-in Fallback Wi-Fi SSID: '%s'\n", FALLBACK_WIFI_SSID);
-    }
     Serial.printf("[CFG] Stored Server Host: '%s:%d'\n", server_host.c_str(), server_port);
     Serial.printf("[CFG] Device Token: %s (Has Credentials: %s | Server Authenticated: NO)\n",
         pin_device_token.length() > 0 ? "[STORED]" : "[NONE]", hasStoredCredentials ? "YES" : "NO");
@@ -2336,7 +2331,7 @@ void startConfigPortal() {
 }
 
 bool hasAnyConfiguredWifi() {
-    return wifi_ssid.length() > 0 || wifi_ssid2.length() > 0 || strlen(FALLBACK_WIFI_SSID) > 0;
+    return wifi_ssid.length() > 0 || wifi_ssid2.length() > 0;
 }
 
 bool getWifiSlotCredentials(int slot, String& outSsid, String& outPass, const char*& outLabel) {
@@ -2354,22 +2349,13 @@ bool getWifiSlotCredentials(int slot, String& outSsid, String& outPass, const ch
         outLabel = "backup";
         return true;
     }
-    if (slot == 2) {
-        if (strlen(FALLBACK_WIFI_SSID) == 0) return false;
-        String fbSsid = String(FALLBACK_WIFI_SSID);
-        if (fbSsid == wifi_ssid || fbSsid == wifi_ssid2) return false;
-        outSsid = fbSsid;
-        outPass = String(FALLBACK_WIFI_PASS);
-        outLabel = "fallback";
-        return true;
-    }
     return false;
 }
 
 int findNextValidWifiSlot(int startSlot) {
-    int normalized = ((startSlot % 3) + 3) % 3;
-    for (int i = 0; i < 3; i++) {
-        int candidate = (normalized + i) % 3;
+    int normalized = ((startSlot % SAVED_WIFI_SLOT_COUNT) + SAVED_WIFI_SLOT_COUNT) % SAVED_WIFI_SLOT_COUNT;
+    for (int i = 0; i < SAVED_WIFI_SLOT_COUNT; i++) {
+        int candidate = (normalized + i) % SAVED_WIFI_SLOT_COUNT;
         String s, p;
         const char* lbl = nullptr;
         if (getWifiSlotCredentials(candidate, s, p, lbl)) {
@@ -2938,7 +2924,7 @@ void setup() {
         startBleProvisioning();
     } else {
         int validWifiSlots = 0;
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < SAVED_WIFI_SLOT_COUNT; i++) {
             String s, p;
             const char* lbl = nullptr;
             if (getWifiSlotCredentials(i, s, p, lbl)) {
@@ -3158,7 +3144,7 @@ void loop() {
             } else if (millis() - wifiConnectStartedAt > WIFI_CONNECT_TIMEOUT_MS) {
                 wifiConnectInProgress = false;
                 wifiFailStreak++;
-                int nextSlot = findNextValidWifiSlot((wifiCandidateSlot + 1) % 3);
+                int nextSlot = findNextValidWifiSlot((wifiCandidateSlot + 1) % SAVED_WIFI_SLOT_COUNT);
                 if (nextSlot >= 0 && nextSlot != wifiCandidateSlot) {
                     wifiCandidateSlot = nextSlot;
                     usingBackupWifi = (nextSlot != 0);
